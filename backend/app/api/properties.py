@@ -1,18 +1,18 @@
 """Property management API endpoints."""
 
 import uuid
-from datetime import date, datetime
-from typing import Annotated
+from datetime import datetime
 
 from fastapi import APIRouter, Depends, HTTPException, Query
+from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy import select, func
 
 from app.schemas.property import PropertyCreate, PropertyRead, PropertyUpdate
 from app.services.forecast_service import forecast_service
+from app.models.property import Property
+from app.database import get_db
 
 router = APIRouter(prefix="/properties", tags=["properties"])
-
-# In-memory store for demo (will be replaced with DB)
-_properties: dict[str, dict] = {}
 
 
 @router.get("", response_model=list[PropertyRead])
@@ -21,71 +21,187 @@ async def list_properties(
     is_active: bool | None = None,
     page: int = Query(1, ge=1),
     page_size: int = Query(20, ge=1, le=100),
+    db: AsyncSession = Depends(get_db),
 ):
     """List all hotel properties with optional filters."""
-    items = list(_properties.values())
-
+    q = select(Property)
     if city:
-        items = [p for p in items if p["city"].lower() == city.lower()]
+        q = q.where(func.lower(Property.city) == city.lower())
     if is_active is not None:
-        items = [p for p in items if p["is_active"] == is_active]
-
-    return items[(page - 1) * page_size : page * page_size]
+        q = q.where(Property.is_active == is_active)
+    q = q.offset((page - 1) * page_size).limit(page_size)
+    result = await db.execute(q)
+    return result.scalars().all()
 
 
 @router.post("", response_model=PropertyRead, status_code=201)
-async def create_property(data: PropertyCreate):
+async def create_property(data: PropertyCreate, db: AsyncSession = Depends(get_db)):
     """Register a new hotel property."""
-    prop = data.model_dump()
-    prop["id"] = str(uuid.uuid4())
-    prop["created_at"] = datetime.utcnow()
-    prop["updated_at"] = datetime.utcnow()
-    _properties[prop["id"]] = prop
+    prop = Property(**data.model_dump())
+    db.add(prop)
+    await db.flush()
+    await db.refresh(prop)
     return prop
 
 
 @router.get("/{property_id}", response_model=PropertyRead)
-async def get_property(property_id: str):
+async def get_property(property_id: str, db: AsyncSession = Depends(get_db)):
     """Get a property by ID."""
-    prop = _properties.get(property_id)
+    try:
+        pid = uuid.UUID(property_id)
+    except ValueError:
+        raise HTTPException(status_code=400, detail="Invalid property ID format")
+    prop = await db.get(Property, pid)
     if not prop:
         raise HTTPException(status_code=404, detail="Property not found")
     return prop
 
 
 @router.patch("/{property_id}", response_model=PropertyRead)
-async def update_property(property_id: str, data: PropertyUpdate):
+async def update_property(property_id: str, data: PropertyUpdate, db: AsyncSession = Depends(get_db)):
     """Update a property."""
-    prop = _properties.get(property_id)
+    try:
+        pid = uuid.UUID(property_id)
+    except ValueError:
+        raise HTTPException(status_code=400, detail="Invalid property ID format")
+    prop = await db.get(Property, pid)
     if not prop:
         raise HTTPException(status_code=404, detail="Property not found")
 
-    update_data = data.model_dump(exclude_unset=True)
-    prop.update(update_data)
-    prop["updated_at"] = datetime.utcnow()
-    _properties[property_id] = prop
+    for field, value in data.model_dump(exclude_unset=True).items():
+        setattr(prop, field, value)
+    prop.updated_at = datetime.utcnow()
+    await db.flush()
+    await db.refresh(prop)
     return prop
 
 
 @router.get("/{property_id}/dashboard")
-async def property_dashboard(property_id: str):
+async def property_dashboard(property_id: str, db: AsyncSession = Depends(get_db)):
     """Get the full dashboard view for a property."""
-    prop = _properties.get(property_id)
+    try:
+        pid = uuid.UUID(property_id)
+    except ValueError:
+        raise HTTPException(status_code=400, detail="Invalid property ID format")
+    prop = await db.get(Property, pid)
     if not prop:
         raise HTTPException(status_code=404, detail="Property not found")
 
-    # Generate a sample forecast for demo
+    from app.models.signal import Signal
+    sig_result = await db.execute(
+        select(Signal).where(func.lower(Signal.city) == prop.city.lower()).limit(100)
+    )
+    signals = sig_result.scalars().all()
+    signals_data = [
+        {
+            "title": s.title,
+            "category": s.category.value,
+            "city": s.city,
+            "event_start_date": s.event_start_date.isoformat() if s.event_start_date else None,
+            "event_end_date": s.event_end_date.isoformat() if s.event_end_date else None,
+            "expected_impact_pct": s.expected_impact_pct,
+            "confidence": s.confidence,
+            "signal_strength": s.signal_strength,
+        }
+        for s in signals
+    ]
+
     forecast = await forecast_service.generate_forecast(
         property_id=property_id,
-        city=prop["city"],
+        city=prop.city,
         bookings_data=[],
-        signals_data=[],
-        total_rooms=prop.get("total_rooms", 100),
+        signals_data=signals_data,
+        total_rooms=prop.total_rooms,
     )
 
     return {
-        "property": prop,
+        "property": PropertyRead.model_validate(prop).model_dump(),
         "forecast": forecast,
         "alerts": forecast.get("surge_alerts", []),
-        "signal_summary": {"city": prop["city"], "total_signals": 0, "by_category": {}},
+        "signal_summary": {
+            "city": prop.city,
+            "total_signals": len(signals),
+            "by_category": {},
+        },
+    }
+
+
+@router.post("/{property_id}/generate-forecast")
+async def generate_property_forecast(property_id: str, db: AsyncSession = Depends(get_db)):
+    """Run the ML pipeline and persist a new forecast for this property."""
+    from app.models.signal import Signal
+    from app.models.forecast import Forecast, ForecastAction, ForecastSignalLink, ConfidenceLevel, ActionCategory
+
+    try:
+        pid = uuid.UUID(property_id)
+    except ValueError:
+        raise HTTPException(status_code=400, detail="Invalid property ID format")
+    prop = await db.get(Property, pid)
+    if not prop:
+        raise HTTPException(status_code=404, detail="Property not found")
+
+    sig_result = await db.execute(
+        select(Signal).where(func.lower(Signal.city) == prop.city.lower()).limit(200)
+    )
+    signals = sig_result.scalars().all()
+    signals_data = [
+        {
+            "title": s.title,
+            "category": s.category.value,
+            "city": s.city,
+            "event_start_date": s.event_start_date.isoformat() if s.event_start_date else None,
+            "event_end_date": s.event_end_date.isoformat() if s.event_end_date else None,
+            "expected_impact_pct": s.expected_impact_pct,
+            "confidence": s.confidence,
+            "signal_strength": s.signal_strength,
+        }
+        for s in signals
+    ]
+
+    result = await forecast_service.generate_forecast(
+        property_id=property_id,
+        city=prop.city,
+        bookings_data=[],
+        signals_data=signals_data,
+        total_rooms=prop.total_rooms,
+    )
+
+    saved_ids = []
+    for alert in result.get("surge_alerts", []):
+        tw = alert["timing_window"]
+        fc = Forecast(
+            property_id=pid,
+            spike_summary=alert["spike_summary"],
+            confidence_level=ConfidenceLevel(alert["confidence_level"]),
+            confidence_pct=alert["confidence_pct"],
+            predicted_start=datetime.fromisoformat(tw["start"]),
+            predicted_peak=datetime.fromisoformat(tw["peak"]),
+            predicted_end=datetime.fromisoformat(tw["end"]),
+            lead_time_days=tw["lead_time_days"],
+            expected_occupancy_lift_pct=alert["expected_occupancy_lift_pct"],
+            expected_occupancy_peak_pct=alert["expected_occupancy_peak_pct"],
+            baseline_occupancy_pct=alert["baseline_occupancy_pct"],
+            explanation=alert.get("explanation"),
+            forecast_metadata={"cause_breakdown": alert.get("cause_breakdown", [])},
+        )
+        db.add(fc)
+        await db.flush()
+
+        for action_data in alert.get("recommended_actions", []):
+            act = ForecastAction(
+                forecast_id=fc.id,
+                category=ActionCategory(action_data["category"]),
+                action_text=action_data["action_text"],
+                priority=action_data["priority"],
+            )
+            db.add(act)
+
+        await db.flush()
+        saved_ids.append(str(fc.id))
+
+    return {
+        "property_id": property_id,
+        "forecasts_created": len(saved_ids),
+        "forecast_ids": saved_ids,
+        "pipeline_result": result,
     }

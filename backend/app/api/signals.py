@@ -2,40 +2,57 @@
 
 import uuid
 from datetime import datetime
-from typing import Any
 
-from fastapi import APIRouter, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query
+from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy import select, func
 
 from app.schemas.signal import SignalCreate, SignalRead, SignalSourceCreate, SignalSourceRead
-from app.services.signal_service import signal_service
+from app.models.signal import Signal, SignalSource, SignalCategory
 from app.ingestion.sports import SportsIngestion
 from app.ingestion.festivals import FestivalIngestion
 from app.ingestion.news import NewsIngestion
 from app.ingestion.weather import WeatherIngestion
 from app.ingestion.social import SocialIngestion
+from app.database import get_db
 
 router = APIRouter(prefix="/signals", tags=["signals"])
 
-# In-memory store for demo
-_signals: dict[str, dict] = {}
-_sources: dict[str, dict] = {}
+_POLL_SOURCE_DEFAULTS: dict[str, tuple[str, SignalCategory]] = {
+    "sports":    ("default_sports",    SignalCategory.SPORTS),
+    "festivals": ("default_festivals", SignalCategory.FESTIVAL),
+    "news":      ("default_news",      SignalCategory.BUSINESS),
+    "weather":   ("default_weather",   SignalCategory.WEATHER),
+    "social":    ("default_social",    SignalCategory.SOCIAL_MEDIA),
+}
+
+
+async def _get_or_create_source(db: AsyncSession, source_type: str) -> SignalSource:
+    name, category = _POLL_SOURCE_DEFAULTS[source_type]
+    result = await db.execute(select(SignalSource).where(SignalSource.name == name))
+    source = result.scalar_one_or_none()
+    if not source:
+        source = SignalSource(name=name, source_type="api", category=category)
+        db.add(source)
+        await db.flush()
+    return source
 
 
 @router.get("/sources", response_model=list[SignalSourceRead])
-async def list_sources():
+async def list_sources(db: AsyncSession = Depends(get_db)):
     """List all configured signal sources."""
-    return list(_sources.values())
+    result = await db.execute(select(SignalSource))
+    return result.scalars().all()
 
 
 @router.post("/sources", response_model=SignalSourceRead, status_code=201)
-async def create_source(data: SignalSourceCreate):
+async def create_source(data: SignalSourceCreate, db: AsyncSession = Depends(get_db)):
     """Register a new signal data source."""
-    source = data.model_dump()
-    source["id"] = str(uuid.uuid4())
-    source["is_active"] = True
-    source["last_polled_at"] = None
-    source["created_at"] = datetime.utcnow()
-    _sources[source["id"]] = source
+    source = SignalSource(**data.model_dump())
+    source.is_active = True
+    db.add(source)
+    await db.flush()
+    await db.refresh(source)
     return source
 
 
@@ -45,76 +62,181 @@ async def list_signals(
     category: str | None = None,
     source_id: str | None = None,
     days_back: int = Query(7, ge=1, le=90),
+    db: AsyncSession = Depends(get_db),
 ):
     """List demand signals with optional filters."""
-    items = list(_signals.values())
-
+    q = select(Signal)
     if city:
-        items = [s for s in items if s.get("city", "").lower() == city.lower()]
+        q = q.where(func.lower(Signal.city) == city.lower())
     if category:
-        items = [s for s in items if s.get("category") == category]
+        try:
+            q = q.where(Signal.category == SignalCategory(category))
+        except ValueError:
+            raise HTTPException(status_code=400, detail=f"Invalid category: {category}")
     if source_id:
-        items = [s for s in items if s.get("source_id") == source_id]
-
-    return items
+        try:
+            q = q.where(Signal.source_id == uuid.UUID(source_id))
+        except ValueError:
+            raise HTTPException(status_code=400, detail="Invalid source_id format")
+    q = q.order_by(Signal.detected_at.desc()).limit(200)
+    result = await db.execute(q)
+    return result.scalars().all()
 
 
 @router.post("", response_model=SignalRead, status_code=201)
-async def ingest_signal(data: SignalCreate):
+async def ingest_signal(data: SignalCreate, db: AsyncSession = Depends(get_db)):
     """Manually ingest a demand signal."""
-    signal = data.model_dump()
-    signal["id"] = str(uuid.uuid4())
-    signal["detected_at"] = datetime.utcnow()
-    signal["created_at"] = datetime.utcnow()
-    _signals[signal["id"]] = signal
+    signal = Signal(**data.model_dump())
+    db.add(signal)
+    await db.flush()
+    await db.refresh(signal)
     return signal
 
 
 @router.post("/poll/{source_type}")
-async def poll_source(source_type: str):
-    """Trigger a manual poll of a signal source."""
+async def poll_source(source_type: str, db: AsyncSession = Depends(get_db)):
+    """Trigger a manual poll of a signal source and persist results to the database."""
     ingestion_map = {
-        "sports": SportsIngestion(),
-        "festivals": FestivalIngestion(),
-        "news": NewsIngestion(),
-        "weather": WeatherIngestion(),
-        "social": SocialIngestion(),
+        "sports":    SportsIngestion,
+        "festivals": FestivalIngestion,
+        "news":      NewsIngestion,
+        "weather":   WeatherIngestion,
+        "social":    SocialIngestion,
     }
 
-    ingestor = ingestion_map.get(source_type)
-    if not ingestor:
+    cls = ingestion_map.get(source_type)
+    if not cls:
         raise HTTPException(status_code=400, detail=f"Unknown source type: {source_type}")
 
+    ingestor = cls()
     try:
         new_signals = await ingestor.poll()
+        db_source = await _get_or_create_source(db, source_type)
         results = []
         for sig in new_signals:
             sig_dict = sig.to_dict()
-            sig_dict["id"] = str(uuid.uuid4())
-            sig_dict["source_id"] = str(uuid.uuid4())
-            sig_dict["detected_at"] = datetime.utcnow()
-            sig_dict["created_at"] = datetime.utcnow()
-            _signals[sig_dict["id"]] = sig_dict
+            raw_category = sig_dict.get("category", "other")
+            try:
+                cat = SignalCategory(raw_category)
+            except ValueError:
+                cat = SignalCategory.OTHER
+
+            s = Signal(
+                source_id=db_source.id,
+                category=cat,
+                title=(sig.title or "")[:300],
+                description=sig.description,
+                url=sig.url,
+                city=sig.city,
+                state=sig.state,
+                country=sig.country or "India",
+                event_start_date=sig.event_start_date,
+                event_end_date=sig.event_end_date,
+                expected_impact_pct=sig.expected_impact_pct,
+                confidence=sig.confidence,
+                signal_strength=sig.signal_strength,
+                raw_data=sig_dict,
+            )
+            db.add(s)
             results.append(sig_dict)
+
+        db_source.last_polled_at = datetime.utcnow()
+        await db.flush()
 
         return {"source": source_type, "signals_ingested": len(results), "signals": results}
     finally:
         await ingestor.close()
 
 
+@router.post("/{signal_id}/action-plan")
+async def generate_signal_action_plan(
+    signal_id: str,
+    db: AsyncSession = Depends(get_db),
+):
+    """Generate an AI-powered action plan for a demand signal."""
+    try:
+        sig_uuid = uuid.UUID(signal_id)
+    except ValueError:
+        raise HTTPException(status_code=400, detail="Invalid signal ID")
+
+    result = await db.execute(select(Signal).where(Signal.id == sig_uuid))
+    signal = result.scalar_one_or_none()
+    if not signal:
+        raise HTTPException(status_code=404, detail="Signal not found")
+
+    plan = await _build_action_plan(signal)
+    return {"signal_id": signal_id, "plan": plan}
+
+
+async def _build_action_plan(signal: Signal) -> str:
+    from app.config import settings
+
+    if settings.LLM_API_KEY:
+        try:
+            from litellm import acompletion
+
+            prompt = f"""You are HotelPulse, an AI assistant for hotel demand managers in India.
+A demand signal has been detected. Generate a concise, actionable hotel operations plan.
+
+Signal: {signal.title}
+Category: {signal.category.value}
+City: {signal.city or "Unknown"}
+Expected occupancy impact: {signal.expected_impact_pct or "Unknown"}%
+Confidence: {int((signal.confidence or 0) * 100)}%
+Event dates: {signal.event_start_date} to {signal.event_end_date or "N/A"}
+Description: {signal.description or "N/A"}
+
+Write a practical 5-7 point action plan for a hotel GM covering:
+pricing adjustments, staffing, inventory management, and guest experience.
+Be specific to the signal type and Indian hotel context. Use numbered points."""
+
+            response = await acompletion(
+                model=settings.LLM_MODEL,
+                api_key=settings.LLM_API_KEY,
+                messages=[{"role": "user", "content": prompt}],
+                max_tokens=450,
+                temperature=0.3,
+            )
+            return response.choices[0].message.content.strip()
+        except Exception as exc:
+            logger.warning(f"LLM action plan failed: {exc}")
+
+    return _template_action_plan(signal)
+
+
+def _template_action_plan(signal: Signal) -> str:
+    impact = signal.expected_impact_pct or 10
+    city = signal.city or "your city"
+    cat = signal.category.value
+    price_adj = f"+{min(int(impact), 25)}%" if impact > 10 else "+10%"
+
+    lines = [
+        f"1. [Pricing] Increase room rates by {price_adj} for the event period. Apply yield management for premium room types.",
+        f"2. [Staffing] Schedule 2–3 additional front desk and housekeeping staff during peak occupancy. Brief the team 48 hours before.",
+        f"3. [Inventory] Review overbooking thresholds and release held rooms 72 hours before check-in.",
+        f"4. [F&B] Pre-order 20–30% extra breakfast and banquet supplies. Coordinate vendors for {cat}-specific needs.",
+        f"5. [Guest Experience] Prepare tailored welcome messages and local recommendations for the {cat} event.",
+        f"6. [Revenue] Monitor competitor pricing in {city} daily. Adjust rates dynamically if demand spikes earlier than forecast.",
+        f"7. [OTA] Ensure channel parity and update rate restrictions on OTA platforms at least 5 days before the event.",
+    ]
+    return "\n".join(lines)
+
+
 @router.get("/summary")
-async def signal_summary(city: str | None = None):
+async def signal_summary(city: str | None = None, db: AsyncSession = Depends(get_db)):
     """Get an aggregate summary of active signals."""
-    items = list(_signals.values())
+    q = select(Signal)
     if city:
-        items = [s for s in items if s.get("city", "").lower() == city.lower()]
+        q = q.where(func.lower(Signal.city) == city.lower())
+    result = await db.execute(q)
+    items = result.scalars().all()
 
     categories: dict[str, int] = {}
     cities: dict[str, int] = {}
     for s in items:
-        cat = s.get("category", "unknown")
+        cat = s.category.value
         categories[cat] = categories.get(cat, 0) + 1
-        c = s.get("city", "unknown")
+        c = s.city or "unknown"
         cities[c] = cities.get(c, 0) + 1
 
     return {

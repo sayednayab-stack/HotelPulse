@@ -31,6 +31,7 @@ export interface Signal {
   expected_impact_pct?: number;
   confidence?: number;
   signal_strength?: number;
+  raw_data?: Record<string, unknown>;
   created_at: string;
 }
 

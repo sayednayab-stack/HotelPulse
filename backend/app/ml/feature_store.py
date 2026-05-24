@@ -40,6 +40,10 @@ class FeatureStore:
         Returns:
             DataFrame with daily occupancy %, rolling averages, trends
         """
+        if bookings_df.empty or "property_id" not in bookings_df.columns:
+            logger.warning(f"No booking data for property {property_id}")
+            return pd.DataFrame()
+
         prop_bookings = bookings_df[
             bookings_df["property_id"] == property_id
         ].copy()
@@ -95,10 +99,25 @@ class FeatureStore:
         Returns:
             DataFrame with daily signal features over the horizon
         """
+        if signals_df.empty or "city" not in signals_df.columns:
+            return pd.DataFrame()
+
         city_signals = signals_df[signals_df["city"] == city].copy()
 
         if city_signals.empty:
             return pd.DataFrame()
+
+        city_signals["event_start_date"] = pd.to_datetime(city_signals["event_start_date"], errors="coerce")
+        city_signals["event_end_date"] = pd.to_datetime(city_signals["event_end_date"], errors="coerce")
+        # Fill missing end dates with start date (single-day event)
+        city_signals["event_end_date"] = city_signals["event_end_date"].fillna(city_signals["event_start_date"])
+
+        # Signals with no dates are "evergreen" — active for the full forecast window
+        horizon_start = pd.Timestamp(forecast_date)
+        horizon_end = horizon_start + pd.Timedelta(days=horizon_days - 1)
+        no_date_mask = city_signals["event_start_date"].isna()
+        city_signals.loc[no_date_mask, "event_start_date"] = horizon_start
+        city_signals.loc[no_date_mask, "event_end_date"] = horizon_end
 
         date_range = pd.date_range(forecast_date, periods=horizon_days)
         features = pd.DataFrame(index=date_range)

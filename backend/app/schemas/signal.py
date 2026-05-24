@@ -62,6 +62,7 @@ class SignalRead(BaseModel):
     expected_impact_pct: float | None
     confidence: float | None
     signal_strength: int | None
+    raw_data: dict | None
     created_at: datetime
 
     model_config = {"from_attributes": True}

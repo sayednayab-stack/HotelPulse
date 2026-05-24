@@ -21,6 +21,18 @@ export function formatDate(dateStr: string): string {
   });
 }
 
+/** Format an ISO datetime string as "25 May 2026 · 02:11 AM" */
+export function formatDateTime(isoStr: string | undefined): string {
+  if (!isoStr) return "—";
+  const d = new Date(isoStr);
+  if (isNaN(d.getTime())) return "—";
+  const day = d.getDate().toString().padStart(2, "0");
+  const month = d.toLocaleString("en-US", { month: "short" });
+  const year = d.getFullYear();
+  const time = d.toLocaleTimeString("en-US", { hour: "2-digit", minute: "2-digit", hour12: true });
+  return `${day} ${month} ${year} · ${time}`;
+}
+
 /** Format a confidence level */
 export function formatConfidence(level: string, pct: number): { label: string; color: string } {
   switch (level) {

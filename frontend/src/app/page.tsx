@@ -17,43 +17,87 @@ import {
   Minus,
   ChevronRight,
   Sparkles,
+  RefreshCw,
 } from "lucide-react";
 
-function generateDemoForecast(): TimeseriesPoint[] {
-  const today = new Date();
-  return Array.from({ length: 30 }, (_, i) => {
-    const date = new Date(today);
-    date.setDate(today.getDate() + i);
-    const base = 60 + Math.sin(i * 0.4) * 6;
-    const surge = i >= 10 && i <= 16 ? 22 + Math.sin((i - 10) * 0.9) * 8 : 0;
-    const noise = (Math.random() - 0.5) * 3;
-    const occ = Math.min(98, Math.max(30, base + surge + noise));
-    return {
-      date: date.toISOString(),
-      predicted_occupancy: occ,
-      lower_bound: Math.max(0, occ - 7),
-      upper_bound: Math.min(100, occ + 7),
-    };
-  });
-}
-
 export default function DashboardPage() {
-  const [forecastData] = useState<TimeseriesPoint[]>(generateDemoForecast());
+  const [overview, setOverview] = useState<any>(null);
+  const [forecasts, setForecasts] = useState<any[]>([]);
+  const [signals, setSignals] = useState<any[]>([]);
+  const [forecastData, setForecastData] = useState<TimeseriesPoint[]>([]);
+  const [forecastActions, setForecastActions] = useState<any[]>([]);
+  const [property, setProperty] = useState<any>(null);
   const [loading, setLoading] = useState(true);
-  const [selectedCity, setSelectedCity] = useState("Bengaluru");
+  const [generating, setGenerating] = useState(false);
+  const [selectedCity, setSelectedCity] = useState("All");
+
+  async function loadDashboard() {
+    setLoading(true);
+    try {
+      const [overviewData, propertiesData, signalsData, forecastsData] = await Promise.all([
+        api.analytics.overview().catch(() => null),
+        api.properties.list().catch(() => []),
+        api.signals.list().catch(() => []),
+        api.forecasts.list({ is_active: true }).catch(() => ({ items: [] })),
+      ]);
+
+      setOverview(overviewData);
+      setSignals(signalsData || []);
+      const fcItems = forecastsData?.items || [];
+      setForecasts(fcItems);
+
+      // Load first property dashboard for forecast timeseries
+      if (propertiesData && propertiesData.length > 0) {
+        const firstProp = propertiesData[0];
+        setProperty(firstProp);
+        setSelectedCity(firstProp.city);
+        try {
+          const dash = await api.properties.dashboard(firstProp.id);
+          if (dash?.forecast?.forecast_timeseries?.length > 0) {
+            setForecastData(
+              dash.forecast.forecast_timeseries.map((p: any) => ({
+                date: p.date,
+                predicted_occupancy: p.predicted_occupancy,
+                lower_bound: p.lower_bound,
+                upper_bound: p.upper_bound,
+              }))
+            );
+          }
+        } catch {
+          // dashboard call failed, use empty timeseries
+        }
+      }
+
+      // Load actions from the first active forecast
+      if (fcItems.length > 0) {
+        try {
+          const detail = await api.forecasts.get(fcItems[0].id);
+          setForecastActions(detail?.actions || []);
+        } catch {
+          // ignore
+        }
+      }
+    } finally {
+      setLoading(false);
+    }
+  }
 
   useEffect(() => {
-    async function loadDashboard() {
-      try {
-        await api.analytics.overview().catch(() => null);
-      } catch {
-        // ignore
-      } finally {
-        setLoading(false);
-      }
-    }
     loadDashboard();
   }, []);
+
+  async function handleGenerateForecast() {
+    if (!property) return;
+    setGenerating(true);
+    try {
+      await api.properties.generateForecast(property.id);
+      await loadDashboard();
+    } catch {
+      // ignore
+    } finally {
+      setGenerating(false);
+    }
+  }
 
   if (loading) {
     return (
@@ -70,26 +114,46 @@ export default function DashboardPage() {
     );
   }
 
+  const totalProperties = overview?.total_properties ?? 0;
+  const activeForecasts = overview?.active_forecasts ?? 0;
+  const activeSignals = overview?.active_signals ?? 0;
+  const propertiesWithAlerts = overview?.properties_with_alerts ?? 0;
+  const hasData = totalProperties > 0;
+
   return (
     <div className="space-y-6 animate-fade-in">
       {/* Hero Banner */}
       <div className="card overflow-hidden">
         <div className="relative overflow-hidden px-6 py-7 bg-gradient-to-br from-brand-800 via-brand-700 to-pulse-600">
-          {/* Background decoration */}
           <div className="absolute inset-0 opacity-10">
             <div className="absolute top-0 right-0 w-64 h-64 rounded-full bg-white blur-3xl -translate-y-1/2 translate-x-1/4" />
             <div className="absolute bottom-0 left-1/3 w-48 h-48 rounded-full bg-pulse-300 blur-3xl translate-y-1/2" />
           </div>
-          <div className="relative z-10">
-            <div className="flex items-center gap-2 mb-2">
-              <Sparkles className="h-4 w-4 text-pulse-300" />
-              <span className="text-xs font-semibold text-pulse-200 uppercase tracking-widest">AI-Powered Platform</span>
+          <div className="relative z-10 flex items-start justify-between">
+            <div>
+              <div className="flex items-center gap-2 mb-2">
+                <Sparkles className="h-4 w-4 text-pulse-300" />
+                <span className="text-xs font-semibold text-pulse-200 uppercase tracking-widest">AI-Powered Platform</span>
+              </div>
+              <h1 className="text-2xl font-bold text-white">Welcome to HotelPulse</h1>
+              <p className="mt-1.5 text-brand-200 max-w-xl text-sm leading-relaxed">
+                Forecast booking surges before they happen. Monitor demand signals,
+                get actionable alerts, and prepare your property for peak periods.
+              </p>
+              {overview?.summary && (
+                <p className="mt-2 text-xs text-pulse-200 opacity-80">{overview.summary}</p>
+              )}
             </div>
-            <h1 className="text-2xl font-bold text-white">Welcome to HotelPulse</h1>
-            <p className="mt-1.5 text-brand-200 max-w-xl text-sm leading-relaxed">
-              Forecast booking surges before they happen. Monitor demand signals,
-              get actionable alerts, and prepare your property for peak periods.
-            </p>
+            {hasData && (
+              <button
+                onClick={handleGenerateForecast}
+                disabled={generating}
+                className="flex items-center gap-2 px-4 py-2 bg-white/20 hover:bg-white/30 text-white rounded-lg text-sm font-medium transition-colors disabled:opacity-50 mt-1"
+              >
+                <RefreshCw className={`h-3.5 w-3.5 ${generating ? "animate-spin" : ""}`} />
+                {generating ? "Running ML..." : "Refresh Forecast"}
+              </button>
+            )}
           </div>
         </div>
 
@@ -98,8 +162,8 @@ export default function DashboardPage() {
           <QuickStat
             icon={Building2}
             label="Properties"
-            value="0"
-            subtext="Add your first"
+            value={String(totalProperties)}
+            subtext={totalProperties === 0 ? "Add your first" : `${totalProperties} registered`}
             trend="neutral"
             iconColor="text-brand-600"
             iconBg="bg-brand-50"
@@ -107,27 +171,27 @@ export default function DashboardPage() {
           <QuickStat
             icon={TrendingUp}
             label="Active Forecasts"
-            value="3"
-            subtext="Demo data"
-            trend="up"
+            value={String(activeForecasts)}
+            subtext={activeForecasts > 0 ? "AI-generated" : "Generate one"}
+            trend={activeForecasts > 0 ? "up" : "neutral"}
             iconColor="text-green-600"
             iconBg="bg-green-50"
           />
           <QuickStat
             icon={Radio}
-            label="Signal Sources"
-            value="5"
-            subtext="All operational"
-            trend="neutral"
+            label="Signals Tracked"
+            value={String(activeSignals)}
+            subtext={activeSignals > 0 ? "In database" : "Poll sources"}
+            trend={activeSignals > 0 ? "up" : "neutral"}
             iconColor="text-pulse-600"
             iconBg="bg-pulse-50"
           />
           <QuickStat
             icon={AlertTriangle}
-            label="Surge Alerts"
-            value="2"
-            subtext="Needs attention"
-            trend="up"
+            label="Properties Alerted"
+            value={String(propertiesWithAlerts)}
+            subtext={propertiesWithAlerts > 0 ? "Need attention" : "No surges"}
+            trend={propertiesWithAlerts > 0 ? "up" : "neutral"}
             iconColor="text-red-500"
             iconBg="bg-red-50"
           />
@@ -143,21 +207,20 @@ export default function DashboardPage() {
             <div className="flex items-center justify-between mb-5">
               <div>
                 <h3 className="text-base font-semibold text-gray-900">30-Day Occupancy Forecast</h3>
-                <p className="text-xs text-gray-400 mt-0.5">Predicted demand with confidence band</p>
+                <p className="text-xs text-gray-400 mt-0.5">
+                  {property ? `${property.name} · ${property.city}` : "Add a property to see forecasts"}
+                </p>
               </div>
-              <select
-                value={selectedCity}
-                onChange={(e) => setSelectedCity(e.target.value)}
-                className="select text-xs py-1.5"
-              >
-                <option>Bengaluru</option>
-                <option>Mumbai</option>
-                <option>Delhi</option>
-                <option>Jaipur</option>
-                <option>Goa</option>
-              </select>
+              {property && (
+                <span className="text-xs font-medium text-brand-600 bg-brand-50 px-2.5 py-1 rounded-full">
+                  {selectedCity}
+                </span>
+              )}
             </div>
-            <ForecastTimeline data={forecastData} baseline={62} />
+            <ForecastTimeline
+              data={forecastData.length > 0 ? forecastData : generateFallbackData()}
+              baseline={property?.avg_room_rate ? 65 : 62}
+            />
           </div>
 
           {/* Surge Alerts */}
@@ -165,122 +228,136 @@ export default function DashboardPage() {
             <div className="flex items-center justify-between mb-4">
               <div>
                 <h3 className="text-base font-semibold text-gray-900">Demand Surge Alerts</h3>
-                <p className="text-xs text-gray-400 mt-0.5">Upcoming high-demand periods</p>
+                <p className="text-xs text-gray-400 mt-0.5">
+                  {forecasts.length > 0 ? `${forecasts.length} active forecast${forecasts.length > 1 ? "s" : ""}` : "No forecasts yet"}
+                </p>
               </div>
               <a href="/forecasts" className="flex items-center gap-1 text-xs font-medium text-brand-600 hover:text-brand-700">
                 View all <ChevronRight className="h-3.5 w-3.5" />
               </a>
             </div>
             <div className="space-y-3">
-              <AlertCard
-                alert={{
-                  spike_summary: "Bengaluru forecast to see 55% occupancy surge Mar 14–18 driven by IPL match at Chinnaswamy Stadium",
-                  confidence_level: "high",
-                  confidence_pct: 87,
-                  confidence_reason: "IPL fixture confirmed, historical data consistent",
-                  timing_window: { start: "2026-03-14T00:00:00Z", peak: "2026-03-16T00:00:00Z", end: "2026-03-18T00:00:00Z", lead_time_days: 12 },
-                  expected_occupancy_lift_pct: 55,
-                  expected_occupancy_peak_pct: 92,
-                  baseline_occupancy_pct: 62,
-                  cause_breakdown: [
-                    { signal_name: "IPL Match — RCB vs CSK at Chinnaswamy", weight: "Primary", details: "35,000+ attendees, 65% out-of-town" },
-                    { signal_name: "Ugadi Long Weekend", weight: "Secondary", details: "Mar 14–15 holiday boosting leisure travel" },
-                  ],
-                  recommended_actions: [
-                    { category: "pricing", action_text: "Increase standard rooms by 25%, suites by 35% for Mar 14–18", priority: 1 },
-                    { category: "staffing", action_text: "Add 4 front desk, 6 housekeeping, 2 concierge for peak days", priority: 2 },
-                    { category: "inventory", action_text: "Release 10% overbooking buffer for Mar 15–17", priority: 3 },
-                  ],
-                  explanation: "IPL 2026 match between RCB and CSK on March 16 is the primary driver. Historical data shows 55–65% occupancy lifts during IPL matches in Bengaluru. Ugadi extends the demand window.",
-                }}
-              />
-              <AlertCard
-                alert={{
-                  spike_summary: "Mumbai expecting 40% occupancy increase Apr 8–12 driven by IPL home matches at Wankhede",
-                  confidence_level: "medium",
-                  confidence_pct: 72,
-                  confidence_reason: "Confirmed IPL fixtures, strong historical pattern",
-                  timing_window: { start: "2026-04-08T00:00:00Z", peak: "2026-04-10T00:00:00Z", end: "2026-04-12T00:00:00Z", lead_time_days: 18 },
-                  expected_occupancy_lift_pct: 40,
-                  expected_occupancy_peak_pct: 85,
-                  baseline_occupancy_pct: 60,
-                  cause_breakdown: [
-                    { signal_name: "IPL Match — MI vs SRH at Wankhede", weight: "Primary", details: "Major rivalry match, capacity crowd expected" },
-                  ],
-                  recommended_actions: [
-                    { category: "pricing", action_text: "Increase rates by 20% for Apr 8–12", priority: 1 },
-                    { category: "staffing", action_text: "Add 3 front desk, 4 housekeeping for match days", priority: 2 },
-                  ],
-                  explanation: "Back-to-back IPL home matches at Wankhede create sustained demand. MI home matches historically drive 35–45% occupancy lifts.",
-                }}
-              />
+              {forecasts.length > 0 ? (
+                forecasts.slice(0, 3).map((fc: any) => (
+                  <AlertCard
+                    key={fc.id}
+                    alert={{
+                      spike_summary: fc.spike_summary,
+                      confidence_level: fc.confidence_level,
+                      confidence_pct: fc.confidence_pct,
+                      confidence_reason: `${fc.confidence_pct}% confidence — ML-generated`,
+                      timing_window: {
+                        start: fc.predicted_start,
+                        peak: fc.predicted_peak || fc.predicted_start,
+                        end: fc.predicted_end,
+                        lead_time_days: fc.lead_time_days,
+                      },
+                      expected_occupancy_lift_pct: fc.expected_occupancy_lift_pct,
+                      expected_occupancy_peak_pct: fc.expected_occupancy_peak_pct,
+                      baseline_occupancy_pct: fc.baseline_occupancy_pct,
+                      cause_breakdown: fc.forecast_metadata?.cause_breakdown || [],
+                      recommended_actions: forecastActions
+                        .filter((a) => true)
+                        .slice(0, 3)
+                        .map((a) => ({ category: a.category, action_text: a.action_text, priority: a.priority })),
+                      explanation: fc.explanation || "",
+                    }}
+                  />
+                ))
+              ) : (
+                <div className="text-center py-10 text-sm text-gray-400">
+                  <TrendingUp className="h-10 w-10 mx-auto mb-3 text-gray-200" />
+                  <p className="font-medium text-gray-500">No forecasts yet</p>
+                  <p className="text-xs mt-1">Add a property and poll signals, then generate a forecast</p>
+                  {property && (
+                    <button
+                      onClick={handleGenerateForecast}
+                      disabled={generating}
+                      className="mt-4 px-4 py-2 bg-brand-600 text-white rounded-lg text-xs font-medium hover:bg-brand-700 disabled:opacity-50"
+                    >
+                      {generating ? "Generating..." : "Generate Forecast Now"}
+                    </button>
+                  )}
+                </div>
+              )}
             </div>
           </div>
         </div>
 
         {/* Right Column */}
         <div className="space-y-6">
-          {/* Signal Sources */}
+          {/* Signal Feed */}
           <div className="card p-5">
             <div className="flex items-center justify-between mb-4">
-              <h3 className="text-base font-semibold text-gray-900">Signal Sources</h3>
+              <div>
+                <h3 className="text-base font-semibold text-gray-900">Signal Feed</h3>
+                <p className="text-xs text-gray-400 mt-0.5">{signals.length} signals in DB</p>
+              </div>
               <a href="/signals" className="text-xs font-medium text-brand-600 hover:text-brand-700 flex items-center gap-1">
                 Manage <ChevronRight className="h-3.5 w-3.5" />
               </a>
             </div>
-            <SignalFeed signals={[]} />
+            <SignalFeed signals={signals.slice(0, 8)} />
           </div>
 
-          {/* Quick Actions */}
+          {/* Pending Actions */}
           <div className="card p-5">
             <div className="flex items-center justify-between mb-4">
               <h3 className="text-base font-semibold text-gray-900">Pending Actions</h3>
-              <span className="badge badge-info">Demo</span>
+              {forecastActions.length > 0 ? (
+                <span className="badge badge-warning">{forecastActions.filter((a) => !a.is_completed).length} open</span>
+              ) : (
+                <span className="badge badge-info">No data</span>
+              )}
             </div>
             <ActionPanel
-              actions={[
-                { category: "pricing", action_text: "Increase rates +25% for Mar 14–18 IPL surge window", priority: 1 },
-                { category: "staffing", action_text: "Schedule 4 extra front desk staff for peak days", priority: 2 },
-                { category: "inventory", action_text: "Release 10% overbooking buffer for Mar 15–17", priority: 3 },
-                { category: "supplies", action_text: "Pre-order 30% extra breakfast supplies", priority: 4 },
-              ]}
+              actions={
+                forecastActions.length > 0
+                  ? forecastActions.map((a) => ({
+                      category: a.category,
+                      action_text: a.action_text,
+                      priority: a.priority,
+                    }))
+                  : []
+              }
             />
           </div>
         </div>
       </div>
 
-      {/* Getting Started */}
-      <div className="card p-6">
-        <div className="flex items-center justify-between mb-4">
-          <h3 className="text-base font-semibold text-gray-900">Get Started in 3 Steps</h3>
-          <span className="badge badge-info">Setup Guide</span>
+      {/* Getting Started (show only when no data) */}
+      {!hasData && (
+        <div className="card p-6">
+          <div className="flex items-center justify-between mb-4">
+            <h3 className="text-base font-semibold text-gray-900">Get Started in 3 Steps</h3>
+            <span className="badge badge-info">Setup Guide</span>
+          </div>
+          <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
+            <StepCard step={1} title="Add a Property" description="Register your hotel with room count, location, and pricing details." action="Add Property" href="/properties" color="from-brand-500 to-brand-600" />
+            <StepCard step={2} title="Poll Signal Sources" description="Fetch demand signals from sports, festivals, news, weather, and social media." action="Poll Signals" href="/signals" color="from-pulse-500 to-pulse-600" />
+            <StepCard step={3} title="Generate Forecasts" description="Run the ML pipeline to generate occupancy predictions and surge alerts." action="View Forecasts" href="/forecasts" color="from-purple-500 to-purple-600" />
+          </div>
         </div>
-        <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
-          <StepCard step={1} title="Add a Property" description="Register your hotel with room count, location, and pricing details." action="Add Property" href="/properties" color="from-brand-500 to-brand-600" />
-          <StepCard step={2} title="Poll Signal Sources" description="Fetch demand signals from sports, festivals, news, weather, and social media." action="Poll Signals" href="/signals" color="from-pulse-500 to-pulse-600" />
-          <StepCard step={3} title="Generate Forecasts" description="Run the ML pipeline to generate occupancy predictions and surge alerts." action="View Forecasts" href="/forecasts" color="from-purple-500 to-purple-600" />
-        </div>
-      </div>
+      )}
     </div>
   );
 }
 
-function QuickStat({
-  icon: Icon,
-  label,
-  value,
-  subtext,
-  trend,
-  iconColor,
-  iconBg,
-}: {
-  icon: any;
-  label: string;
-  value: string;
-  subtext: string;
-  trend: "up" | "down" | "neutral";
-  iconColor: string;
-  iconBg: string;
+function generateFallbackData(): TimeseriesPoint[] {
+  const today = new Date();
+  return Array.from({ length: 30 }, (_, i) => {
+    const date = new Date(today);
+    date.setDate(today.getDate() + i);
+    const base = 60 + Math.sin(i * 0.4) * 6;
+    const surge = i >= 10 && i <= 16 ? 20 + Math.sin((i - 10) * 0.9) * 8 : 0;
+    const occ = Math.min(98, Math.max(30, base + surge));
+    return { date: date.toISOString(), predicted_occupancy: occ, lower_bound: Math.max(0, occ - 7), upper_bound: Math.min(100, occ + 7) };
+  });
+}
+
+function QuickStat({ icon: Icon, label, value, subtext, trend, iconColor, iconBg }: {
+  icon: any; label: string; value: string; subtext: string;
+  trend: "up" | "down" | "neutral"; iconColor: string; iconBg: string;
 }) {
   const TrendIcon = trend === "up" ? ArrowUpRight : trend === "down" ? ArrowDownRight : Minus;
   const trendColor = trend === "up" ? "text-green-500" : trend === "down" ? "text-red-500" : "text-gray-400";
@@ -302,16 +379,11 @@ function QuickStat({
   );
 }
 
-function StepCard({
-  step, title, description, action, href, color,
-}: {
+function StepCard({ step, title, description, action, href, color }: {
   step: number; title: string; description: string; action: string; href: string; color: string;
 }) {
   return (
-    <a
-      href={href}
-      className="group relative rounded-xl border border-gray-200 p-5 hover:border-gray-300 hover:shadow-card-md transition-all duration-200 overflow-hidden"
-    >
+    <a href={href} className="group relative rounded-xl border border-gray-200 p-5 hover:border-gray-300 hover:shadow-card-md transition-all duration-200 overflow-hidden">
       <div className="absolute top-0 right-0 w-24 h-24 rounded-full bg-gradient-to-br opacity-5 group-hover:opacity-10 transition-opacity -translate-y-8 translate-x-8" />
       <div className={`flex h-9 w-9 items-center justify-center rounded-xl bg-gradient-to-br ${color} text-sm font-bold text-white mb-3 shadow-sm`}>
         {step}

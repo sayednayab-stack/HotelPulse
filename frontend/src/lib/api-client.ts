@@ -52,6 +52,8 @@ export const api = {
         body: JSON.stringify(data),
       }),
     dashboard: (id: string) => request<any>(`/properties/${id}/dashboard`),
+    generateForecast: (id: string) =>
+      request<any>(`/properties/${id}/generate-forecast`, { method: "POST" }),
   },
 
   // Forecasts
@@ -85,6 +87,8 @@ export const api = {
       request<any>(`/signals/summary${city ? `?city=${city}` : ""}`),
     poll: (sourceType: string) =>
       request<any>(`/signals/poll/${sourceType}`, { method: "POST" }),
+    actionPlan: (id: string) =>
+      request<{ signal_id: string; plan: string }>(`/signals/${id}/action-plan`, { method: "POST" }),
   },
 
   // Analytics

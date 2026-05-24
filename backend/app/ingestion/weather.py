@@ -1,58 +1,47 @@
-"""Weather ingestion module — monitors OpenWeatherMap for weather-driven travel demand.
+"""Weather ingestion — uses wttr.in (free, no API key required).
 
-Tracks actual weather conditions in hill stations, beach destinations, and
-major cities to generate demand signals.
-
-**Real API integration:** Uses OpenWeatherMap_ (``/data/2.5/weather`` for current
-conditions, ``/data/2.5/forecast`` for 5-day outlook).
-
-Falls back to template seasonal signals when ``OPENWEATHERMAP_KEY`` is not set.
-
-.. _OpenWeatherMap: https://openweathermap.org/api
+Fetches real current weather for Indian hotel cities and generates
+demand signals based on conditions (heat waves, hill station peaks,
+beach season, monsoon windows).
 """
 
 from __future__ import annotations
 
-from datetime import datetime, timedelta
+from datetime import datetime
 from typing import Any
 
 from loguru import logger
 
-from app.config import settings
 from app.ingestion.base import BaseIngestionModule, IngestedSignal
 
 
 class WeatherIngestion(BaseIngestionModule):
-    """Ingests weather data as demand signals.
+    """Ingests real weather data via wttr.in (no API key needed).
 
     Monitors:
-    - Current heat waves driving hill station demand
-    - Monsoon alerts affecting travel patterns
-    - Comfortable weather windows boosting destination appeal
-    - Extreme weather events (heat waves, cyclones, heavy rain)
+    - Heat waves in metros driving hill station demand
+    - Comfortable weather windows in hill stations (summer escape)
+    - Snow/winter peaks for hill tourism
+    - Beach season conditions
     """
 
-    # Hill stations — hot-weather escapes
     HILL_STATIONS: dict[str, dict[str, float]] = {
-        "Shimla": {"summer_impact": 25.0, "winter_impact": 20.0},
-        "Manali": {"summer_impact": 30.0, "winter_impact": 25.0},
-        "Mussoorie": {"summer_impact": 22.0, "winter_impact": 15.0},
-        "Nainital": {"summer_impact": 22.0, "winter_impact": 15.0},
+        "Shimla":     {"summer_impact": 25.0, "winter_impact": 20.0},
+        "Manali":     {"summer_impact": 30.0, "winter_impact": 25.0},
+        "Mussoorie":  {"summer_impact": 22.0, "winter_impact": 15.0},
+        "Nainital":   {"summer_impact": 22.0, "winter_impact": 15.0},
         "Darjeeling": {"summer_impact": 20.0, "winter_impact": 12.0},
-        "Ooty": {"summer_impact": 20.0, "winter_impact": 10.0},
-        "Munnar": {"summer_impact": 18.0, "winter_impact": 10.0},
-        "Coorg": {"summer_impact": 18.0, "winter_impact": 8.0},
+        "Ooty":       {"summer_impact": 20.0, "winter_impact": 10.0},
+        "Munnar":     {"summer_impact": 18.0, "winter_impact": 10.0},
+        "Coorg":      {"summer_impact": 18.0, "winter_impact": 8.0},
     }
 
-    # Beach destinations — post-monsoon and winter peaks
     BEACH_DESTINATIONS: dict[str, dict[str, float]] = {
-        "Goa": {"post_monsoon_impact": 35.0, "winter_impact": 30.0},
-        "Kerala": {"post_monsoon_impact": 25.0, "winter_impact": 22.0},
+        "Goa":         {"post_monsoon_impact": 35.0, "winter_impact": 30.0},
+        "Kerala":      {"post_monsoon_impact": 25.0, "winter_impact": 22.0},
         "Pondicherry": {"post_monsoon_impact": 18.0, "winter_impact": 15.0},
-        "Andaman": {"post_monsoon_impact": 20.0, "winter_impact": 18.0},
     }
 
-    # Major metro cities — used to detect heat waves driving escape travel
     METRO_CITIES: list[str] = [
         "Delhi", "Mumbai", "Bengaluru", "Hyderabad",
         "Chennai", "Kolkata", "Pune", "Ahmedabad",
@@ -60,324 +49,171 @@ class WeatherIngestion(BaseIngestionModule):
 
     def __init__(self) -> None:
         super().__init__(name="weather_monitor", category="weather")
-        self._api_key: str | None = settings.OPENWEATHERMAP_KEY
-
-    # ------------------------------------------------------------------
-    # Public API
-    # ------------------------------------------------------------------
 
     async def poll(self) -> list[IngestedSignal]:
-        """Poll OpenWeatherMap and return weather-driven demand signals.
-
-        Uses the live API when ``OPENWEATHERMAP_KEY`` is set, otherwise
-        falls back to template seasonal signals.
-        """
-        if not self._api_key:
-            logger.info("OPENWEATHERMAP_KEY not set — using template weather signals")
-            return self._template_seasonal_signals()
-
+        """Fetch real weather from wttr.in and return demand signals."""
         signals: list[IngestedSignal] = []
 
-        try:
-            # 1. Check current temps in metro cities for heat-wave detection
-            metro = await self._poll_cities(self.METRO_CITIES)
-            signals.extend(metro)
+        all_cities = (
+            self.METRO_CITIES
+            + list(self.HILL_STATIONS.keys())
+            + list(self.BEACH_DESTINATIONS.keys())
+        )
 
-            # 2. Check hill station weather (summer escape potential)
-            hill = await self._poll_cities(list(self.HILL_STATIONS.keys()))
-            signals.extend(hill)
-
-            # 3. Check beach destination weather
-            beach = await self._poll_cities(list(self.BEACH_DESTINATIONS.keys()))
-            signals.extend(beach)
-
-            logger.info(
-                f"OpenWeatherMap ingested {len(signals)} real signals"
-            )
-
-        except Exception as exc:
-            logger.warning(f"OpenWeatherMap request failed ({exc}) — using template fallback")
-            return self._template_seasonal_signals()
-
-        if not signals:
-            logger.info("OpenWeatherMap returned no data — using template fallback")
-            return self._template_seasonal_signals()
-
-        return signals
-
-    # ------------------------------------------------------------------
-    # OpenWeatherMap calls
-    # ------------------------------------------------------------------
-
-    async def _poll_cities(self, cities: list[str]) -> list[IngestedSignal]:
-        """Fetch current weather for a list of cities and return signals."""
-        signals: list[IngestedSignal] = []
-
-        for city in cities:
+        for city in all_cities:
             try:
-                signal = await self._fetch_current_weather(city)
+                signal = await self._fetch_city_weather(city)
                 if signal:
                     signals.append(signal)
             except Exception as exc:
-                logger.debug(f"Weather fetch failed for {city}: {exc}")
+                logger.debug(f"wttr.in fetch failed for {city}: {exc}")
                 continue
+
+        logger.info(f"Weather (wttr.in): {len(signals)} demand signals generated")
+
+        if not signals:
+            logger.warning("wttr.in returned no usable signals — using seasonal fallback")
+            return self._template_seasonal_signals()
 
         return signals
 
-    async def _fetch_current_weather(self, city: str) -> IngestedSignal | None:
-        """Fetch current weather for a single city via OpenWeatherMap.
-
-        Returns an ``IngestedSignal`` if conditions are noteworthy
-        for travel demand, otherwise ``None``.
-        """
-        url = "https://api.openweathermap.org/data/2.5/weather"
-        params: dict[str, str | int] = {
-            "q": f"{city},IN",
-            "units": "metric",
-            "appid": self._api_key,  # type: ignore[assignment]
-        }
-
-        response = await self._client.get(url, params=params)
+    async def _fetch_city_weather(self, city: str) -> IngestedSignal | None:
+        """Fetch current weather for a city from wttr.in and convert to a signal."""
+        url = f"https://wttr.in/{city}?format=j1"
+        response = await self._client.get(
+            url, headers={"User-Agent": "HotelPulse/1.0"}, follow_redirects=True
+        )
         response.raise_for_status()
         data = response.json()
 
-        if data.get("cod") != 200:
-            return None
+        cond = data.get("current_condition", [{}])[0]
+        temp_c = float(cond.get("FeelsLikeC") or cond.get("temp_C") or 25)
+        humidity = int(cond.get("humidity") or 60)
+        desc = (cond.get("weatherDesc") or [{}])[0].get("value", "Clear")
+        # wttr.in weather codes: 395/371/338/335=snow, 302/299/296=rain, 200=thunder, 113=sunny
+        code = int(cond.get("weatherCode") or 113)
 
-        main = data.get("main", {})
-        weather_list = data.get("weather", [{}])
-        weather_condition = (weather_list[0] or {}).get("main", "")
-        weather_desc = (weather_list[0] or {}).get("description", "")
-        temp = main.get("temp")
-        feels_like = main.get("feels_like")
-        humidity = main.get("humidity")
-
-        # Determine if this city is in our special lists
-        is_hill = city in self.HILL_STATIONS
+        is_hill  = city in self.HILL_STATIONS
         is_beach = city in self.BEACH_DESTINATIONS
         is_metro = city in self.METRO_CITIES
 
-        # Generate signal based on conditions
-        signal = self._weather_to_signal(
-            city=city,
-            temp=temp,
-            feels_like=feels_like,
-            condition=weather_condition,
-            description=weather_desc,
-            humidity=humidity,
-            is_hill=is_hill,
-            is_beach=is_beach,
-            is_metro=is_metro,
-        )
+        is_summer  = 4 <= datetime.utcnow().month <= 6
+        is_winter  = datetime.utcnow().month >= 11 or datetime.utcnow().month <= 2
+        is_monsoon = 6 <= datetime.utcnow().month <= 9
+        is_snowing = code in (395, 371, 338, 335, 332, 329, 326, 323)
+        is_rainy   = code in (302, 299, 296, 293, 266, 263, 260, 248)
 
-        if signal:
-            signal.raw_data = {
-                "temp": temp,
-                "feels_like": feels_like,
-                "humidity": humidity,
-                "condition": weather_condition,
-                "description": weather_desc,
-            }
-
-        return signal
-
-    # ------------------------------------------------------------------
-    # Weather → Signal mapping
-    # ------------------------------------------------------------------
-
-    def _weather_to_signal(
-        self,
-        city: str,
-        temp: float | None,
-        feels_like: float | None,
-        condition: str,
-        description: str,
-        humidity: float | None,
-        is_hill: bool,
-        is_beach: bool,
-        is_metro: bool,
-    ) -> IngestedSignal | None:
-        """Map weather conditions to a demand signal if noteworthy."""
-        effective_temp = feels_like if feels_like is not None else temp
-        if effective_temp is None:
-            return None
-
-        current_month = datetime.utcnow().month
-        is_summer = 4 <= current_month <= 6
-        is_winter = 11 <= current_month or current_month <= 2
-        is_monsoon = 6 <= current_month <= 9
-
-        # --- Heat wave in metro → hill station escape signal ---
-        if is_metro and effective_temp >= 38 and is_summer:
+        # Heat wave in metro → hill station escape demand
+        if is_metro and temp_c >= 38 and is_summer:
             return IngestedSignal(
-                source_name="weather_monitor",
-                source_type="api",
-                category="weather",
-                title=f"Heat Wave Alert — {city}",
+                source_name="weather_monitor", source_type="api", category="weather",
+                title=f"Heat Wave Alert — {city} ({temp_c:.0f}°C)",
                 description=(
-                    f"Temperature in {city} reached {effective_temp:.0f}°C, driving residents "
-                    f"to seek cooler destinations. Expect increased demand for hill station travel."
+                    f"Feels-like temperature in {city} hit {temp_c:.0f}°C with {desc.lower()}. "
+                    f"Extreme heat is pushing residents toward hill stations and cooler destinations."
                 ),
                 city=city,
-                expected_impact_pct=8.0,
-                confidence=0.70,
-                signal_strength=6,
+                expected_impact_pct=10.0,
+                confidence=0.75,
+                signal_strength=7,
+                raw_data={"temp_c": temp_c, "humidity": humidity, "desc": desc, "code": code},
             )
 
-        # --- Hill station — comfortable summer escape ---
-        if is_hill and 15 <= effective_temp <= 28 and is_summer:
+        # Hill station — ideal summer escape conditions
+        if is_hill and 12 <= temp_c <= 26 and is_summer:
+            impacts = self.HILL_STATIONS[city]
             return IngestedSignal(
-                source_name="weather_monitor",
-                source_type="api",
-                category="weather",
-                title=f"Ideal Summer Weather — {city}",
+                source_name="weather_monitor", source_type="api", category="weather",
+                title=f"Ideal Summer Weather — {city} ({temp_c:.0f}°C)",
                 description=(
-                    f"{city} at {effective_temp:.0f}°C with {description}. "
-                    f"Perfect hill station conditions driving tourist demand."
+                    f"{city} at a comfortable {temp_c:.0f}°C with {desc.lower()} — "
+                    f"perfect summer escape from plains heat. Tourist demand expected to peak."
                 ),
                 city=city,
-                expected_impact_pct=self.HILL_STATIONS[city]["summer_impact"],
-                confidence=0.80,
+                expected_impact_pct=impacts["summer_impact"],
+                confidence=0.85,
                 signal_strength=8,
+                raw_data={"temp_c": temp_c, "humidity": humidity, "desc": desc},
             )
 
-        # --- Hill station — snow/winter peak ---
-        if is_hill and (condition in ("Snow", "Rain") or effective_temp <= 5) and is_winter:
-            impact = self.HILL_STATIONS[city].get("winter_impact", 15.0)
+        # Hill station — snow season
+        if is_hill and (is_snowing or temp_c <= 5) and is_winter:
+            impacts = self.HILL_STATIONS[city]
             return IngestedSignal(
-                source_name="weather_monitor",
-                source_type="api",
-                category="weather",
-                title=f"Winter Peak — {city}",
+                source_name="weather_monitor", source_type="api", category="weather",
+                title=f"Snow Season Active — {city} ({temp_c:.0f}°C)",
                 description=(
-                    f"{city} at {effective_temp:.0f}°C with {description}. "
-                    f"Snow season driving winter tourism demand."
+                    f"{city} reporting {desc.lower()} at {temp_c:.0f}°C. "
+                    f"Snow season is driving winter tourism bookings."
                 ),
                 city=city,
-                expected_impact_pct=impact,
+                expected_impact_pct=impacts["winter_impact"],
                 confidence=0.80,
                 signal_strength=7,
+                raw_data={"temp_c": temp_c, "is_snowing": is_snowing, "code": code},
             )
 
-        # --- Beach — post-monsoon / winter peak ---
-        if is_beach and 22 <= effective_temp <= 32:
-            if is_winter:
-                impact = self.BEACH_DESTINATIONS[city]["winter_impact"]
-                return IngestedSignal(
-                    source_name="weather_monitor",
-                    source_type="api",
-                    category="weather",
-                    title=f"Peak Beach Season — {city}",
-                    description=(
-                        f"{city} at {effective_temp:.0f}°C with {description}. "
-                        f"Prime beach weather driving tourist influx."
-                    ),
-                    city=city,
-                    expected_impact_pct=impact,
-                    confidence=0.85,
-                    signal_strength=9,
-                )
-            if is_monsoon and condition in ("Clear", "Clouds"):
-                impact = self.BEACH_DESTINATIONS[city]["post_monsoon_impact"]
-                return IngestedSignal(
-                    source_name="weather_monitor",
-                    source_type="api",
-                    category="weather",
-                    title=f"Post-Monsoon Window — {city}",
-                    description=(
-                        f"Clear weather returning to {city} after monsoon. "
-                        f"Bookings expected to surge as peak season approaches."
-                    ),
-                    city=city,
-                    expected_impact_pct=impact,
-                    confidence=0.75,
-                    signal_strength=7,
-                )
+        # Beach destination — peak season (winter clear weather)
+        if is_beach and 22 <= temp_c <= 33 and not is_rainy and is_winter:
+            impacts = self.BEACH_DESTINATIONS[city]
+            return IngestedSignal(
+                source_name="weather_monitor", source_type="api", category="weather",
+                title=f"Peak Beach Season — {city} ({temp_c:.0f}°C, {desc})",
+                description=(
+                    f"{city} at {temp_c:.0f}°C with {desc.lower()} and {humidity}% humidity. "
+                    f"Prime beach weather — tourist influx at seasonal peak."
+                ),
+                city=city,
+                expected_impact_pct=impacts["winter_impact"],
+                confidence=0.90,
+                signal_strength=9,
+                raw_data={"temp_c": temp_c, "humidity": humidity, "desc": desc},
+            )
+
+        # Beach — post-monsoon window opening
+        if is_beach and not is_rainy and is_monsoon and temp_c <= 32:
+            impacts = self.BEACH_DESTINATIONS[city]
+            return IngestedSignal(
+                source_name="weather_monitor", source_type="api", category="weather",
+                title=f"Post-Monsoon Window — {city}",
+                description=(
+                    f"Clear weather returning to {city} ({temp_c:.0f}°C, {desc.lower()}). "
+                    f"Bookings expected to surge as peak season approaches."
+                ),
+                city=city,
+                expected_impact_pct=impacts["post_monsoon_impact"],
+                confidence=0.75,
+                signal_strength=7,
+                raw_data={"temp_c": temp_c, "desc": desc},
+            )
 
         return None
 
-    # ------------------------------------------------------------------
-    # Template fallback
-    # ------------------------------------------------------------------
-
     def _template_seasonal_signals(self) -> list[IngestedSignal]:
-        """Return template seasonal signals when the API is unavailable."""
+        """Seasonal fallback when wttr.in is unreachable."""
         signals: list[IngestedSignal] = []
-        current_month = datetime.utcnow().month
+        month = datetime.utcnow().month
 
-        # Summer season (Apr–Jun) — hill station demand
-        if 4 <= current_month <= 6:
+        if 4 <= month <= 6:
             for station, impacts in self.HILL_STATIONS.items():
-                signals.append(
-                    IngestedSignal(
-                        source_name="weather_monitor",
-                        source_type="api",
-                        category="weather",
-                        title=f"Summer Peak — {station}",
-                        description=(
-                            f"Summer heat driving tourists to {station}. "
-                            f"Peak hill station season with occupancy expected to reach "
-                            f"{impacts['summer_impact']:.0f}% above baseline."
-                        ),
-                        city=station,
-                        expected_impact_pct=impacts["summer_impact"],
-                        confidence=0.85,
-                        signal_strength=8,
-                    )
-                )
+                signals.append(IngestedSignal(
+                    source_name="weather_monitor", source_type="api", category="weather",
+                    title=f"Summer Peak — {station}",
+                    description=f"Summer heat driving tourists to {station}.",
+                    city=station,
+                    expected_impact_pct=impacts["summer_impact"],
+                    confidence=0.70, signal_strength=7,
+                ))
 
-        # Monsoon season (Jun–Sep) — beach pre-season
-        if 6 <= current_month <= 8:
+        if month >= 11 or month <= 2:
             for beach, impacts in self.BEACH_DESTINATIONS.items():
-                signals.append(
-                    IngestedSignal(
-                        source_name="weather_monitor",
-                        source_type="api",
-                        category="weather",
-                        title=f"Post-Monsoon Preparation — {beach}",
-                        description=(
-                            f"Monsoon ending — {beach} preparing for peak tourist season. "
-                            f"Bookings expected to surge from October."
-                        ),
-                        city=beach,
-                        expected_impact_pct=impacts["post_monsoon_impact"],
-                        confidence=0.80,
-                        signal_strength=7,
-                    )
-                )
+                signals.append(IngestedSignal(
+                    source_name="weather_monitor", source_type="api", category="weather",
+                    title=f"Peak Beach Season — {beach}",
+                    description=f"Winter peak season for {beach}.",
+                    city=beach,
+                    expected_impact_pct=impacts["winter_impact"],
+                    confidence=0.80, signal_strength=8,
+                ))
 
-        # Winter season (Nov–Feb)
-        if 11 <= current_month or current_month <= 2:
-            for station, impacts in self.HILL_STATIONS.items():
-                if impacts.get("winter_impact", 0) > 15:
-                    signals.append(
-                        IngestedSignal(
-                            source_name="weather_monitor",
-                            source_type="api",
-                            category="weather",
-                            title=f"Winter Peak — {station}",
-                            description=f"Snow season driving winter tourism to {station}.",
-                            city=station,
-                            expected_impact_pct=impacts["winter_impact"],
-                            confidence=0.80,
-                            signal_strength=7,
-                        )
-                    )
-
-            for beach, impacts in self.BEACH_DESTINATIONS.items():
-                signals.append(
-                    IngestedSignal(
-                        source_name="weather_monitor",
-                        source_type="api",
-                        category="weather",
-                        title=f"Peak Beach Season — {beach}",
-                        description=f"Winter peak season for {beach} — maximum tourist influx.",
-                        city=beach,
-                        expected_impact_pct=impacts["winter_impact"],
-                        confidence=0.90,
-                        signal_strength=9,
-                    )
-                )
-
-        logger.info(f"Weather ingestion (template): {len(signals)} signals generated")
         return signals
