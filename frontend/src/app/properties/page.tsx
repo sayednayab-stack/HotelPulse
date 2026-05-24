@@ -1,41 +1,41 @@
 "use client";
 
 import { useState } from "react";
-import { Building2, Plus, Search, MapPin, Hotel } from "lucide-react";
+import { Building2, Plus, Search, MapPin, BedDouble, DollarSign, X } from "lucide-react";
 
 export default function PropertiesPage() {
   const [showAddForm, setShowAddForm] = useState(false);
+  const [searchQuery, setSearchQuery] = useState("");
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-6 animate-fade-in">
       {/* Header */}
       <div className="flex items-center justify-between">
         <div>
           <h1 className="text-2xl font-bold text-gray-900">Properties</h1>
-          <p className="text-sm text-gray-500 mt-1">
-            Manage your hotel properties and their configurations
+          <p className="text-sm text-gray-400 mt-0.5">
+            Manage your hotel portfolio and configurations
           </p>
         </div>
-        <button
-          onClick={() => setShowAddForm(true)}
-          className="flex items-center gap-2 rounded-lg bg-brand-600 px-4 py-2 text-sm font-medium text-white hover:bg-brand-700 transition-colors"
-        >
+        <button onClick={() => setShowAddForm(true)} className="btn-primary">
           <Plus className="h-4 w-4" />
           Add Property
         </button>
       </div>
 
       {/* Search & Filter */}
-      <div className="flex items-center gap-4">
-        <div className="relative flex-1 max-w-md">
-          <Search className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-gray-400" />
+      <div className="flex items-center gap-3">
+        <div className="relative flex-1 max-w-sm">
+          <Search className="absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-gray-400" />
           <input
             type="text"
-            placeholder="Search by name or city..."
-            className="h-10 w-full rounded-lg border border-gray-200 bg-white pl-10 pr-4 text-sm"
+            value={searchQuery}
+            onChange={(e) => setSearchQuery(e.target.value)}
+            placeholder="Search by name or city…"
+            className="input pl-9"
           />
         </div>
-        <select className="rounded-lg border border-gray-200 px-3 py-2 text-sm text-gray-700 bg-white">
+        <select className="select">
           <option>All Cities</option>
           <option>Bengaluru</option>
           <option>Mumbai</option>
@@ -43,7 +43,7 @@ export default function PropertiesPage() {
           <option>Jaipur</option>
           <option>Goa</option>
         </select>
-        <select className="rounded-lg border border-gray-200 px-3 py-2 text-sm text-gray-700 bg-white">
+        <select className="select">
           <option>All Status</option>
           <option>Active</option>
           <option>Inactive</option>
@@ -51,19 +51,38 @@ export default function PropertiesPage() {
       </div>
 
       {/* Empty State */}
-      <div className="card py-16 text-center">
-        <Building2 className="mx-auto h-16 w-16 text-gray-300" />
-        <Hotel className="mx-auto h-8 w-8 text-gray-200 -mt-2" />
-        <h3 className="mt-4 text-lg font-semibold text-gray-900">
-          No properties registered
-        </h3>
-        <p className="mt-2 text-sm text-gray-500 max-w-md mx-auto">
+      <div className="card py-20 text-center animate-scale-in">
+        <div className="mx-auto w-20 h-20 rounded-2xl bg-gray-100 flex items-center justify-center mb-5">
+          <Building2 className="h-10 w-10 text-gray-300" />
+        </div>
+        <h3 className="text-lg font-semibold text-gray-900">No properties yet</h3>
+        <p className="mt-2 text-sm text-gray-500 max-w-sm mx-auto leading-relaxed">
           Add your first hotel property to start receiving demand forecasts and
           surge alerts tailored to your location.
         </p>
+
+        {/* Feature highlights */}
+        <div className="mt-8 grid grid-cols-1 sm:grid-cols-3 gap-4 max-w-xl mx-auto text-left">
+          {[
+            { icon: MapPin,     color: "text-brand-500 bg-brand-50",   title: "Location-aware",   desc: "Signals filtered by your city" },
+            { icon: BedDouble,  color: "text-green-500 bg-green-50",   title: "Room-level data",  desc: "Forecasts per room type" },
+            { icon: DollarSign, color: "text-pulse-500 bg-pulse-50",   title: "Revenue optimised",desc: "Smart pricing recommendations" },
+          ].map(({ icon: Icon, color, title, desc }) => (
+            <div key={title} className="flex items-start gap-3 rounded-xl border border-gray-100 p-4">
+              <div className={`rounded-lg p-2 ${color} flex-shrink-0`}>
+                <Icon className="h-4 w-4" />
+              </div>
+              <div>
+                <p className="text-xs font-semibold text-gray-800">{title}</p>
+                <p className="text-[11px] text-gray-400 mt-0.5">{desc}</p>
+              </div>
+            </div>
+          ))}
+        </div>
+
         <button
           onClick={() => setShowAddForm(true)}
-          className="mt-6 inline-flex items-center gap-2 rounded-lg bg-brand-600 px-6 py-2.5 text-sm font-medium text-white hover:bg-brand-700 transition-colors"
+          className="mt-8 btn-primary mx-auto"
         >
           <Plus className="h-4 w-4" />
           Add Your First Property
@@ -72,107 +91,94 @@ export default function PropertiesPage() {
 
       {/* Add Property Modal */}
       {showAddForm && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50">
-          <div className="w-full max-w-lg rounded-xl bg-white p-6 shadow-xl">
-            <div className="flex items-center justify-between mb-6">
-              <h3 className="text-lg font-semibold text-gray-900">
-                Add Property
-              </h3>
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 backdrop-blur-sm animate-fade-in">
+          <div className="w-full max-w-lg rounded-2xl bg-white shadow-card-lg animate-scale-in mx-4">
+            {/* Modal header */}
+            <div className="flex items-center justify-between px-6 py-5 border-b border-gray-100">
+              <div className="flex items-center gap-3">
+                <div className="rounded-xl bg-brand-50 p-2">
+                  <Building2 className="h-5 w-5 text-brand-600" />
+                </div>
+                <div>
+                  <h3 className="text-base font-semibold text-gray-900">Add Property</h3>
+                  <p className="text-xs text-gray-400">Register a new hotel property</p>
+                </div>
+              </div>
               <button
                 onClick={() => setShowAddForm(false)}
-                className="text-gray-400 hover:text-gray-600"
+                className="rounded-lg p-2 text-gray-400 hover:bg-gray-100 hover:text-gray-600 transition-colors"
               >
-                ✕
+                <X className="h-4 w-4" />
               </button>
             </div>
 
-            <form className="space-y-4">
+            {/* Modal body */}
+            <form className="px-6 py-5 space-y-4">
+              <div>
+                <label className="block text-xs font-semibold text-gray-700 mb-1.5">Property Name</label>
+                <input type="text" placeholder="e.g., The Grand Palace Hotel" className="input" />
+              </div>
+
               <div className="grid grid-cols-2 gap-4">
-                <div className="col-span-2">
-                  <label className="block text-sm font-medium text-gray-700 mb-1">
-                    Property Name
-                  </label>
-                  <input
-                    type="text"
-                    placeholder="e.g., The Grand Palace"
-                    className="w-full rounded-lg border border-gray-200 px-3 py-2 text-sm"
-                  />
+                <div>
+                  <label className="block text-xs font-semibold text-gray-700 mb-1.5">City</label>
+                  <input type="text" placeholder="e.g., Jaipur" className="input" />
                 </div>
                 <div>
-                  <label className="block text-sm font-medium text-gray-700 mb-1">
-                    City
-                  </label>
-                  <input
-                    type="text"
-                    placeholder="e.g., Jaipur"
-                    className="w-full rounded-lg border border-gray-200 px-3 py-2 text-sm"
-                  />
+                  <label className="block text-xs font-semibold text-gray-700 mb-1.5">State</label>
+                  <input type="text" placeholder="e.g., Rajasthan" className="input" />
+                </div>
+              </div>
+
+              <div className="grid grid-cols-2 gap-4">
+                <div>
+                  <label className="block text-xs font-semibold text-gray-700 mb-1.5">Total Rooms</label>
+                  <input type="number" placeholder="e.g., 150" className="input" />
                 </div>
                 <div>
-                  <label className="block text-sm font-medium text-gray-700 mb-1">
-                    State
-                  </label>
-                  <input
-                    type="text"
-                    placeholder="e.g., Rajasthan"
-                    className="w-full rounded-lg border border-gray-200 px-3 py-2 text-sm"
-                  />
-                </div>
-                <div>
-                  <label className="block text-sm font-medium text-gray-700 mb-1">
-                    Total Rooms
-                  </label>
-                  <input
-                    type="number"
-                    placeholder="e.g., 150"
-                    className="w-full rounded-lg border border-gray-200 px-3 py-2 text-sm"
-                  />
-                </div>
-                <div>
-                  <label className="block text-sm font-medium text-gray-700 mb-1">
-                    Star Rating
-                  </label>
-                  <select className="w-full rounded-lg border border-gray-200 px-3 py-2 text-sm bg-white">
+                  <label className="block text-xs font-semibold text-gray-700 mb-1.5">Star Rating</label>
+                  <select className="input bg-white">
                     <option>3 Star</option>
                     <option>4 Star</option>
                     <option>5 Star</option>
                     <option>Boutique</option>
                   </select>
                 </div>
+              </div>
+
+              <div className="grid grid-cols-2 gap-4">
                 <div>
-                  <label className="block text-sm font-medium text-gray-700 mb-1">
-                    Avg Room Rate (₹)
-                  </label>
-                  <input
-                    type="number"
-                    placeholder="e.g., 5000"
-                    className="w-full rounded-lg border border-gray-200 px-3 py-2 text-sm"
-                  />
+                  <label className="block text-xs font-semibold text-gray-700 mb-1.5">Avg Room Rate (₹)</label>
+                  <input type="number" placeholder="e.g., 5000" className="input" />
                 </div>
                 <div>
-                  <label className="block text-sm font-medium text-gray-700 mb-1">
-                    Chain/Group
-                  </label>
-                  <input
-                    type="text"
-                    placeholder="e.g., Taj, ITC, Marriott"
-                    className="w-full rounded-lg border border-gray-200 px-3 py-2 text-sm"
-                  />
+                  <label className="block text-xs font-semibold text-gray-700 mb-1.5">Chain / Group</label>
+                  <input type="text" placeholder="e.g., Taj, ITC, Independent" className="input" />
                 </div>
               </div>
 
-              <div className="flex justify-end gap-3 pt-4">
-                <button
-                  type="button"
-                  onClick={() => setShowAddForm(false)}
-                  className="rounded-lg px-4 py-2 text-sm font-medium text-gray-700 hover:bg-gray-100 transition-colors"
-                >
+              {/* Star rating visual picker */}
+              <div>
+                <label className="block text-xs font-semibold text-gray-700 mb-2">Property Category</label>
+                <div className="flex gap-2">
+                  {["Budget", "Mid-scale", "Upscale", "Luxury"].map((cat) => (
+                    <button
+                      key={cat}
+                      type="button"
+                      className="flex-1 rounded-lg border border-gray-200 py-2 text-xs font-medium text-gray-600 hover:border-brand-300 hover:bg-brand-50 hover:text-brand-700 transition-all"
+                    >
+                      {cat}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <div className="flex justify-end gap-3 pt-2 border-t border-gray-100">
+                <button type="button" onClick={() => setShowAddForm(false)} className="btn-secondary">
                   Cancel
                 </button>
-                <button
-                  type="submit"
-                  className="rounded-lg bg-brand-600 px-4 py-2 text-sm font-medium text-white hover:bg-brand-700 transition-colors"
-                >
+                <button type="submit" className="btn-primary">
+                  <Building2 className="h-4 w-4" />
                   Add Property
                 </button>
               </div>
