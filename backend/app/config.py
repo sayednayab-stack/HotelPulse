@@ -1,0 +1,46 @@
+"""Application configuration loaded from environment variables."""
+
+from pydantic_settings import BaseSettings
+from typing import Optional
+
+
+class Settings(BaseSettings):
+    """HotelPulse backend configuration."""
+
+    # App
+    APP_NAME: str = "HotelPulse"
+    APP_VERSION: str = "0.1.0"
+    DEBUG: bool = False
+    API_PREFIX: str = "/api/v1"
+
+    # Database
+    DATABASE_URL: str = "postgresql+asyncpg://hotelpulse:hotelpulse@localhost:5432/hotelpulse"
+    DATABASE_URL_SYNC: str = "postgresql+psycopg2://hotelpulse:hotelpulse@localhost:5432/hotelpulse"
+
+    # Redis / Celery
+    REDIS_URL: str = "redis://localhost:6379/0"
+    CELERY_BROKER_URL: str = "redis://localhost:6379/0"
+
+    # LLM (for forecast explanations)
+    LLM_PROVIDER: str = "openai"
+    LLM_API_KEY: Optional[str] = None
+    LLM_MODEL: str = "gpt-4o-mini"
+
+    # External APIs
+    NEWSAPI_KEY: Optional[str] = None
+    OPENWEATHERMAP_KEY: Optional[str] = None
+    TWITTER_BEARER_TOKEN: Optional[str] = None
+
+    # ML Pipeline
+    FORECAST_HORIZON_DAYS: int = 30
+    MIN_CONFIDENCE_THRESHOLD: float = 0.6
+    BASELINE_OCCUPANCY_PCT: float = 65.0
+    SURGE_THRESHOLD_PCT: float = 15.0
+
+    # CORS
+    CORS_ORIGINS: list[str] = ["http://localhost:3000"]
+
+    model_config = {"env_file": ".env", "env_file_encoding": "utf-8"}
+
+
+settings = Settings()
