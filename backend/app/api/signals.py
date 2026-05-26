@@ -4,9 +4,11 @@ import uuid
 from datetime import datetime
 
 from fastapi import APIRouter, Depends, HTTPException, Query
+from loguru import logger
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select, func
 
+from app.config import settings
 from app.schemas.signal import SignalCreate, SignalRead, SignalSourceCreate, SignalSourceRead
 from app.models.signal import Signal, SignalSource, SignalCategory
 from app.ingestion.sports import SportsIngestion
@@ -25,6 +27,29 @@ _POLL_SOURCE_DEFAULTS: dict[str, tuple[str, SignalCategory]] = {
     "weather":   ("default_weather",   SignalCategory.WEATHER),
     "social":    ("default_social",    SignalCategory.SOCIAL_MEDIA),
 }
+
+
+def _to_naive_utc(dt: datetime | None) -> datetime | None:
+    """Strip timezone from a datetime, converting to UTC first if needed."""
+    if dt is not None and dt.tzinfo is not None:
+        from datetime import timezone
+        return dt.astimezone(timezone.utc).replace(tzinfo=None)
+    return dt
+
+
+def _make_fingerprint(title: str, city: str | None, event_start_date: datetime | None) -> str:
+    return f"{title[:300]}|{city or ''}|{_to_naive_utc(event_start_date) or ''}"
+
+
+async def _get_existing_fingerprints(db: AsyncSession, source_id: uuid.UUID) -> set[str]:
+    result = await db.execute(
+        select(Signal.title, Signal.city, Signal.event_start_date)
+        .where(Signal.source_id == source_id)
+    )
+    return {
+        _make_fingerprint(r.title, r.city, r.event_start_date)
+        for r in result.all()
+    }
 
 
 async def _get_or_create_source(db: AsyncSession, source_type: str) -> SignalSource:
@@ -112,8 +137,27 @@ async def poll_source(source_type: str, db: AsyncSession = Depends(get_db)):
     try:
         new_signals = await ingestor.poll()
         db_source = await _get_or_create_source(db, source_type)
-        results = []
+
+        existing = await _get_existing_fingerprints(db, db_source.id)
+
+        ingested = 0
+        skipped = 0
+        cap = settings.MAX_SIGNALS_PER_POLL
+
         for sig in new_signals:
+            if ingested >= cap:
+                skipped += len(new_signals) - ingested - skipped
+                break
+
+            fp = _make_fingerprint(
+                sig.title or "",
+                sig.city,
+                sig.event_start_date,
+            )
+            if fp in existing:
+                skipped += 1
+                continue
+
             sig_dict = sig.to_dict()
             raw_category = sig_dict.get("category", "other")
             try:
@@ -130,22 +174,61 @@ async def poll_source(source_type: str, db: AsyncSession = Depends(get_db)):
                 city=sig.city,
                 state=sig.state,
                 country=sig.country or "India",
-                event_start_date=sig.event_start_date,
-                event_end_date=sig.event_end_date,
+                event_start_date=_to_naive_utc(sig.event_start_date),
+                event_end_date=_to_naive_utc(sig.event_end_date),
                 expected_impact_pct=sig.expected_impact_pct,
                 confidence=sig.confidence,
                 signal_strength=sig.signal_strength,
                 raw_data=sig_dict,
             )
             db.add(s)
-            results.append(sig_dict)
+            existing.add(fp)
+            ingested += 1
 
         db_source.last_polled_at = datetime.utcnow()
         await db.flush()
 
-        return {"source": source_type, "signals_ingested": len(results), "signals": results}
+        logger.info(
+            f"poll/{source_type}: ingested={ingested} skipped={skipped} "
+            f"fetched={len(new_signals)}"
+        )
+        return {
+            "source": source_type,
+            "signals_ingested": ingested,
+            "signals_skipped": skipped,
+            "signals_fetched": len(new_signals),
+        }
     finally:
         await ingestor.close()
+
+
+@router.get("/summary")
+async def signal_summary(city: str | None = None, db: AsyncSession = Depends(get_db)):
+    """Get an aggregate summary of active signals using SQL GROUP BY."""
+    city_filter = func.lower(Signal.city) == city.lower() if city else None
+
+    cat_q = select(Signal.category, func.count(Signal.id).label("cnt")).group_by(Signal.category)
+    city_q = select(Signal.city, func.count(Signal.id).label("cnt")).group_by(Signal.city)
+    total_q = select(func.count(Signal.id))
+
+    if city_filter is not None:
+        cat_q = cat_q.where(city_filter)
+        city_q = city_q.where(city_filter)
+        total_q = total_q.where(city_filter)
+
+    cat_rows = (await db.execute(cat_q)).all()
+    city_rows = (await db.execute(city_q)).all()
+    total = (await db.execute(total_q)).scalar_one()
+
+    categories = {row.category.value: row.cnt for row in cat_rows}
+    cities = {(row.city or "unknown"): row.cnt for row in city_rows}
+
+    return {
+        "total_signals": total,
+        "by_category": categories,
+        "by_city": cities,
+        "top_categories": sorted(categories.items(), key=lambda x: -x[1])[:5],
+    }
 
 
 @router.post("/{signal_id}/action-plan")
@@ -169,8 +252,6 @@ async def generate_signal_action_plan(
 
 
 async def _build_action_plan(signal: Signal) -> str:
-    from app.config import settings
-
     if settings.LLM_API_KEY:
         try:
             from litellm import acompletion
@@ -220,28 +301,3 @@ def _template_action_plan(signal: Signal) -> str:
         f"7. [OTA] Ensure channel parity and update rate restrictions on OTA platforms at least 5 days before the event.",
     ]
     return "\n".join(lines)
-
-
-@router.get("/summary")
-async def signal_summary(city: str | None = None, db: AsyncSession = Depends(get_db)):
-    """Get an aggregate summary of active signals."""
-    q = select(Signal)
-    if city:
-        q = q.where(func.lower(Signal.city) == city.lower())
-    result = await db.execute(q)
-    items = result.scalars().all()
-
-    categories: dict[str, int] = {}
-    cities: dict[str, int] = {}
-    for s in items:
-        cat = s.category.value
-        categories[cat] = categories.get(cat, 0) + 1
-        c = s.city or "unknown"
-        cities[c] = cities.get(c, 0) + 1
-
-    return {
-        "total_signals": len(items),
-        "by_category": categories,
-        "by_city": cities,
-        "top_categories": sorted(categories.items(), key=lambda x: -x[1])[:5],
-    }

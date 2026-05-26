@@ -103,17 +103,23 @@ async def demand_trends(
 ):
     """Analyze historical demand trends for a city or portfolio."""
     cutoff = datetime.utcnow() - timedelta(days=days_back)
-    q = select(Signal).where(Signal.detected_at >= cutoff)
-    if city:
-        q = q.where(func.lower(Signal.city) == city.lower())
-    result = await db.execute(q)
-    signals = result.scalars().all()
+    city_filter = func.lower(Signal.city) == city.lower() if city else None
 
-    cat_counts: dict[str, int] = {}
-    for s in signals:
-        cat_counts[s.category.value] = cat_counts.get(s.category.value, 0) + 1
+    cat_q = (
+        select(Signal.category, func.count(Signal.id).label("cnt"))
+        .where(Signal.detected_at >= cutoff)
+        .group_by(Signal.category)
+        .order_by(desc("cnt"))
+    )
+    total_q = select(func.count(Signal.id)).where(Signal.detected_at >= cutoff)
+    if city_filter is not None:
+        cat_q = cat_q.where(city_filter)
+        total_q = total_q.where(city_filter)
 
-    top_signals = sorted(cat_counts.items(), key=lambda x: -x[1])[:5]
+    cat_rows = (await db.execute(cat_q)).all()
+    total = (await db.execute(total_q)).scalar_one()
+
+    top_signals = [(row.category.value, row.cnt) for row in cat_rows[:5]]
 
     return {
         "period_days": days_back,
@@ -123,9 +129,9 @@ async def demand_trends(
         "peak_demand_days": [],
         "top_signals": [{"category": k, "count": v} for k, v in top_signals],
         "insights": [
-            f"{len(signals)} demand signals detected in the last {days_back} days.",
+            f"{total} demand signals detected in the last {days_back} days.",
             f"Top categories: {', '.join(k for k, _ in top_signals[:3]) or 'none yet'}.",
-        ] if signals else [
+        ] if total else [
             "Add booking data to see occupancy trends.",
             "Connect signal sources to identify demand drivers.",
         ],
@@ -181,8 +187,14 @@ async def signal_timeline(
     result = await db.execute(q)
     signals = result.scalars().all()
 
-    timeline = [
-        {
+    seen: set[tuple] = set()
+    timeline = []
+    for s in signals:
+        key = (s.title, s.city, s.event_start_date)
+        if key in seen:
+            continue
+        seen.add(key)
+        timeline.append({
             "id": str(s.id),
             "title": s.title,
             "category": s.category.value,
@@ -191,9 +203,7 @@ async def signal_timeline(
             "event_end_date": s.event_end_date.isoformat() if s.event_end_date else None,
             "expected_impact_pct": s.expected_impact_pct,
             "confidence": s.confidence,
-        }
-        for s in signals
-    ]
+        })
 
     return {
         "city": city or "all",

@@ -1,7 +1,7 @@
 """Application configuration loaded from environment variables."""
 
-from pydantic_settings import BaseSettings
 from typing import Optional
+from pydantic_settings import BaseSettings
 
 
 class Settings(BaseSettings):
@@ -11,6 +11,8 @@ class Settings(BaseSettings):
     APP_NAME: str = "HotelPulse"
     APP_VERSION: str = "0.1.0"
     DEBUG: bool = False
+    ENVIRONMENT: str = "development"   # development | production
+
     API_PREFIX: str = "/api/v1"
 
     # Database
@@ -36,6 +38,10 @@ class Settings(BaseSettings):
     MIN_CONFIDENCE_THRESHOLD: float = 0.6
     BASELINE_OCCUPANCY_PCT: float = 65.0
     SURGE_THRESHOLD_PCT: float = 15.0
+
+    # Signal ingestion
+    MAX_SIGNALS_PER_POLL: int = 500         # hard cap on signals inserted per poll run
+    AUTO_POLL_INTERVAL_MINUTES: int = 60    # how often the scheduler polls each source
 
     # CORS
     CORS_ORIGINS: list[str] = ["http://localhost:3000"]
