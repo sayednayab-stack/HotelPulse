@@ -66,9 +66,9 @@ export function ForecastTimeline({ data, baseline = 65 }: ForecastTimelineProps)
 
   const chartData = data.map((point) => ({
     date: new Date(point.date).toLocaleDateString("en-IN", { day: "numeric", month: "short" }),
-    occupancy: parseFloat(point.predicted_occupancy.toFixed(1)),
-    lower: parseFloat(point.lower_bound.toFixed(1)),
-    upper: parseFloat(point.upper_bound.toFixed(1)),
+    occupancy: parseFloat((point.predicted_occupancy ?? 0).toFixed(1)),
+    lower: parseFloat((point.lower_bound ?? 0).toFixed(1)),
+    upper: parseFloat((point.upper_bound ?? 0).toFixed(1)),
   }));
 
   const maxOcc = Math.max(...chartData.map((d) => d.occupancy));

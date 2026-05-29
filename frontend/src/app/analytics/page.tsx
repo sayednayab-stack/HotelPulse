@@ -71,6 +71,8 @@ export default function AnalyticsPage() {
         </div>
         <div className="flex items-center gap-3">
           <select
+            id="analytics-period"
+            name="analytics-period"
             value={period}
             onChange={(e) => setPeriod(e.target.value)}
             className="select text-sm"

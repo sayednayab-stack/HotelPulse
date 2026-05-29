@@ -1,0 +1,1 @@
+"""HotelPulse test suite."""

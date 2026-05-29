@@ -55,6 +55,89 @@ export function occupancyColor(pct: number): string {
   return "text-gray-600";
 }
 
+/** Helper: extract a numeric timestamp from a signal, falling back through multiple fields. */
+function getSignalTime(signal: {
+  detected_at?: string;
+  created_at?: string;
+  id?: string;
+}): number {
+  if (signal.detected_at) {
+    const t = new Date(signal.detected_at).getTime();
+    if (!isNaN(t)) return t;
+  }
+  if (signal.created_at) {
+    const t = new Date(signal.created_at).getTime();
+    if (!isNaN(t)) return t;
+  }
+  return 0;
+}
+
+/** Sort signals by detected_at descending (newest first).
+ *
+ *  Tiebreakers (in order): created_at (ms precision), id.
+ *  Prevents alphabetical title-based ordering from overriding chronology.
+ *  The id field provides a stable insertion-order tiebreaker when
+ *  all datetime fields are identical (e.g. bulk imports). */
+export function sortSignalsByLatest<T extends { detected_at?: string; created_at?: string; id?: string }>(
+  signals: T[],
+): T[] {
+  return [...signals].sort((a, b) => {
+    const timeA = getSignalTime(a);
+    const timeB = getSignalTime(b);
+    if (timeA !== timeB) return timeB - timeA;
+
+    // Same detected_at: secondary sort by created_at (full ms precision)
+    const createdA = a.created_at ? new Date(a.created_at).getTime() : 0;
+    const createdB = b.created_at ? new Date(b.created_at).getTime() : 0;
+    if (createdA !== createdB) return createdB - createdA;
+
+    // Final tiebreaker: id — stable insertion-order tiebreaker
+    return (b.id || "").localeCompare(a.id || "");
+  });
+}
+
+/** Sort signals grouped by category, then by time within each category. */
+export function sortSignalsByCategory<T extends { category?: string; detected_at?: string; created_at?: string; id?: string }>(
+  signals: T[],
+): T[] {
+  return [...signals].sort((a, b) => {
+    const catA = a.category || "";
+    const catB = b.category || "";
+    if (catA !== catB) return catA.localeCompare(catB);
+
+    const timeA = getSignalTime(a);
+    const timeB = getSignalTime(b);
+    if (timeA !== timeB) return timeB - timeA;
+
+    const createdA = a.created_at ? new Date(a.created_at).getTime() : 0;
+    const createdB = b.created_at ? new Date(b.created_at).getTime() : 0;
+    if (createdA !== createdB) return createdB - createdA;
+
+    return (b.id || "").localeCompare(a.id || "");
+  });
+}
+
+/** Sort signals by impact (expected_impact_pct) descending, then by time as tiebreaker. */
+export function sortSignalsByImpact<T extends { expected_impact_pct?: number; detected_at?: string; created_at?: string; id?: string }>(
+  signals: T[],
+): T[] {
+  return [...signals].sort((a, b) => {
+    const impactA = a.expected_impact_pct ?? 0;
+    const impactB = b.expected_impact_pct ?? 0;
+    if (impactA !== impactB) return impactB - impactA;
+
+    const timeA = getSignalTime(a);
+    const timeB = getSignalTime(b);
+    if (timeA !== timeB) return timeB - timeA;
+
+    const createdA = a.created_at ? new Date(a.created_at).getTime() : 0;
+    const createdB = b.created_at ? new Date(b.created_at).getTime() : 0;
+    if (createdA !== createdB) return createdB - createdA;
+
+    return (b.id || "").localeCompare(a.id || "");
+  });
+}
+
 /** Get a badge color for signal category */
 export function signalCategoryColor(category: string): string {
   const colors: Record<string, string> = {

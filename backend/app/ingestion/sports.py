@@ -6,6 +6,7 @@ Extracts city/venue information and match dates from article titles.
 
 from __future__ import annotations
 
+import asyncio
 import re
 from datetime import datetime, timedelta
 from typing import Any
@@ -14,7 +15,7 @@ import feedparser
 from loguru import logger
 
 from app.config import settings
-from app.ingestion.base import BaseIngestionModule, IngestedSignal
+from app.ingestion.base import BaseIngestionModule, IngestedSignal, fetch_og_image, get_fallback_image
 
 
 class SportsIngestion(BaseIngestionModule):
@@ -26,6 +27,8 @@ class SportsIngestion(BaseIngestionModule):
     - ESPN Cricinfo RSS for live match coverage
     - NewsAPI (existing NEWSAPI_KEY) for sports articles
     """
+
+    _OG_IMAGE_SEMAPHORE = asyncio.Semaphore(10)  # max 10 concurrent article fetches
 
     IPL_VENUE_CITIES = [
         "Mumbai", "Bengaluru", "Chennai", "Kolkata", "Hyderabad",
@@ -132,6 +135,22 @@ class SportsIngestion(BaseIngestionModule):
         feed = feedparser.parse(response.text)
         signals: list[IngestedSignal] = []
 
+        # Collect article URLs to fetch og:image in parallel (limit concurrency)
+        article_urls: list[str] = []
+        for entry in feed.entries[:20]:
+            link = entry.get("link") or ""
+            if link and ("://" in link):
+                article_urls.append(link)
+
+        # Fetch og:image for all article pages concurrently (with semaphore)
+        async def _fetch_image(article_url: str) -> str | None:
+            async with self._OG_IMAGE_SEMAPHORE:
+                return await fetch_og_image(article_url, client=self._client)
+
+        image_tasks = [asyncio.ensure_future(_fetch_image(url)) for url in article_urls]
+        image_results = await asyncio.gather(*image_tasks)
+        image_by_url = dict(zip(article_urls, image_results))
+
         for entry in feed.entries[:20]:
             title = (entry.get("title") or "").strip()
             if not title:
@@ -139,6 +158,10 @@ class SportsIngestion(BaseIngestionModule):
 
             city = self._extract_city(title + " " + (entry.get("summary") or ""))
             pub_date = self._parse_rss_date(entry.get("published"))
+            article_link = entry.get("link") or ""
+
+            # Get the og:image we fetched above
+            og_img = image_by_url.get(article_link)
 
             # Boost impact for confirmed match-day articles
             impact = base_impact
@@ -152,13 +175,17 @@ class SportsIngestion(BaseIngestionModule):
                 category=category,
                 title=title[:300],
                 description=(entry.get("summary") or "")[:400] or None,
-                url=entry.get("link"),
+                url=article_link,
+                image_url=og_img,
                 city=city,
                 event_start_date=pub_date,
                 event_end_date=(pub_date + timedelta(days=1)) if pub_date else None,
                 expected_impact_pct=round(impact, 1),
                 confidence=confidence,
                 signal_strength=strength,
+                source_name_display="Google News",
+                source_url="https://news.google.com",
+                source_logo_url="https://news.google.com/favicon.ico",
                 raw_data={"source": "google_news_rss", "published": entry.get("published")},
             ))
 
@@ -183,6 +210,16 @@ class SportsIngestion(BaseIngestionModule):
             city = self._extract_city(title + " " + (entry.get("summary") or ""))
             pub_date = self._parse_rss_date(entry.get("published"))
 
+            # Extract cover image from RSS media_content
+            mc = entry.get("media_content")
+            rss_image = None
+            if mc and isinstance(mc, list):
+                for m in mc:
+                    url = (m.get("url") or "").strip()
+                    if url and ("://" in url):
+                        rss_image = url
+                        break
+
             signals.append(IngestedSignal(
                 source_name="sports_fixtures",
                 source_type="rss",
@@ -196,6 +233,10 @@ class SportsIngestion(BaseIngestionModule):
                 expected_impact_pct=12.0,
                 confidence=0.75,
                 signal_strength=6,
+                source_name_display="ESPN Cricinfo",
+                source_url="https://www.espncricinfo.com",
+                source_logo_url="https://www.espncricinfo.com/favicon.ico",
+                image_url=rss_image,
                 raw_data={"source": "espncricinfo_rss"},
             ))
 
@@ -228,20 +269,30 @@ class SportsIngestion(BaseIngestionModule):
             city = self._extract_city(title + " " + (article.get("description") or ""))
             pub_date = self._parse_iso_date(article.get("publishedAt"))
 
+            source_meta = article.get("source", {}) or {}
+            source_name = source_meta.get("name") or "News"
+            article_url = article.get("url") or ""
+
+            cover_image = (article.get("urlToImage") or "").strip() or None
+
             signals.append(IngestedSignal(
                 source_name="sports_fixtures",
                 source_type="api",
                 category="sports",
                 title=title[:300],
                 description=(article.get("description") or "")[:400] or None,
-                url=article.get("url"),
+                url=article_url,
                 city=city,
                 event_start_date=pub_date,
                 event_end_date=(pub_date + timedelta(days=1)) if pub_date else None,
                 expected_impact_pct=12.0,
                 confidence=0.78,
                 signal_strength=6,
-                raw_data={"source": article.get("source", {}).get("name")},
+                source_name_display=source_name,
+                source_url=article_url,
+                source_logo_url=None,
+                image_url=cover_image,
+                raw_data={"source": source_name},
             ))
 
         return signals
@@ -282,5 +333,7 @@ class SportsIngestion(BaseIngestionModule):
                 title=f"IPL Match at {city}",
                 description=f"IPL match day in {city} — expect significant hotel demand spike.",
                 city=city, expected_impact_pct=15.0, confidence=0.80, signal_strength=7,
+                source_name_display="Google News", source_url="https://news.google.com",
+                image_url=get_fallback_image("sports", f"IPL Match at {city}", f"IPL match day in {city}", city),
             ))
         return signals

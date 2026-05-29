@@ -28,8 +28,25 @@ class Settings(BaseSettings):
     LLM_API_KEY: Optional[str] = None
     LLM_MODEL: str = "gpt-4o-mini"
 
-    # External APIs
+    # External APIs — News
     NEWSAPI_KEY: Optional[str] = None
+    GNEWS_API_KEY: Optional[str] = None
+    THENEWSAPI_KEY: Optional[str] = None
+
+    # External APIs — Trends & Social
+    REDDIT_CLIENT_ID: Optional[str] = None
+    REDDIT_CLIENT_SECRET: Optional[str] = None
+    YOUTUBE_API_KEY: Optional[str] = None
+
+    # External APIs — Sports & Events
+    TICKETMASTER_API_KEY: Optional[str] = None
+
+    # External APIs — Festivals & Calendars
+    CALENDARIFIC_API_KEY: Optional[str] = None
+    DATAGOV_API_KEY: Optional[str] = None
+    DRIKPANCHANG_API_KEY: Optional[str] = None
+
+    # Legacy (kept for backwards compat, replaced by Open-Meteo)
     OPENWEATHERMAP_KEY: Optional[str] = None
     TWITTER_BEARER_TOKEN: Optional[str] = None
 

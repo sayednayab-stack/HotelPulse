@@ -1,7 +1,8 @@
 """Signal management API endpoints."""
 
+import asyncio
 import uuid
-from datetime import datetime
+from datetime import datetime, timedelta
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from loguru import logger
@@ -16,16 +17,42 @@ from app.ingestion.festivals import FestivalIngestion
 from app.ingestion.news import NewsIngestion
 from app.ingestion.weather import WeatherIngestion
 from app.ingestion.social import SocialIngestion
+from app.ingestion.marriages import MarriageSeasonIngestion
+from app.ingestion.academic import AcademicIngestion
+from app.ingestion.govt_holidays import GovtHolidayIngestion
+from app.ingestion.pilgrimage import PilgrimageIngestion
+from app.ingestion.flight_routes import FlightRoutesIngestion
+from app.ingestion.films import FilmsIngestion
+from app.ingestion.ota_promotions import OTAPromotionIngestion
+from app.ingestion.hotel_closures import HotelClosureIngestion
+from app.ingestion.disasters import DisasterIngestion
+from app.ingestion.conventions import ConventionIngestion
+from app.ingestion.viral_trends import ViralTrendsIngestion
+from app.ingestion.govt_policy import GovtPolicyIngestion
+from app.ingestion.base import fetch_og_image, get_fallback_image
 from app.database import get_db
+from app.ws_manager import ws_manager
 
 router = APIRouter(prefix="/signals", tags=["signals"])
 
 _POLL_SOURCE_DEFAULTS: dict[str, tuple[str, SignalCategory]] = {
-    "sports":    ("default_sports",    SignalCategory.SPORTS),
-    "festivals": ("default_festivals", SignalCategory.FESTIVAL),
-    "news":      ("default_news",      SignalCategory.BUSINESS),
-    "weather":   ("default_weather",   SignalCategory.WEATHER),
-    "social":    ("default_social",    SignalCategory.SOCIAL_MEDIA),
+    "sports":        ("default_sports",        SignalCategory.SPORTS),
+    "festivals":     ("default_festivals",     SignalCategory.FESTIVAL),
+    "news":          ("default_news",          SignalCategory.BUSINESS),
+    "weather":       ("default_weather",       SignalCategory.WEATHER),
+    "social":        ("default_social",        SignalCategory.SOCIAL_MEDIA),
+    "marriages":     ("default_marriages",     SignalCategory.FESTIVAL),
+    "academic":      ("default_academic",      SignalCategory.ACADEMIC),
+    "govt_holidays": ("default_govt_holidays", SignalCategory.GOVERNMENT),
+    "pilgrimage":    ("default_pilgrimage",    SignalCategory.PILGRIMAGE),
+    "flight_routes": ("default_flight_routes", SignalCategory.CORPORATE),
+    "films":         ("default_films",         SignalCategory.MEDIA),
+    "ota_promotions":("default_ota_promotions", SignalCategory.CORPORATE),
+    "hotel_closures":("default_hotel_closures", SignalCategory.COMPETITOR),
+    "disasters":     ("default_disasters",     SignalCategory.DISASTER),
+    "conventions":   ("default_conventions",   SignalCategory.CORPORATE),
+    "viral_trends":  ("default_viral_trends",  SignalCategory.MEDIA),
+    "govt_policy":   ("default_govt_policy",   SignalCategory.GOVERNMENT),
 }
 
 
@@ -103,9 +130,44 @@ async def list_signals(
             q = q.where(Signal.source_id == uuid.UUID(source_id))
         except ValueError:
             raise HTTPException(status_code=400, detail="Invalid source_id format")
-    q = q.order_by(Signal.detected_at.desc()).limit(200)
+    q = q.order_by(Signal.created_at.desc(), Signal.id.desc()).limit(200)
     result = await db.execute(q)
-    return result.scalars().all()
+    signals = result.scalars().all()
+
+    # Ensure every signal has an image_url — fall back to category-based Unsplash photo
+    out: list[SignalRead] = []
+    for sig in signals:
+        rd = sig.raw_data
+        if isinstance(rd, dict):
+            curr_img = rd.get("image_url")
+            if not curr_img:
+                rd = dict(rd, image_url=get_fallback_image(
+                        sig.category.value, sig.title or "", sig.description or "", sig.city or "",
+                    ))
+        out.append(SignalRead.model_validate(dict(
+            id=sig.id,
+            source_id=sig.source_id,
+            category=sig.category,
+            title=sig.title,
+            description=sig.description,
+            url=sig.url,
+            city=sig.city,
+            state=sig.state,
+            country=sig.country,
+            event_start_date=sig.event_start_date,
+            event_end_date=sig.event_end_date,
+            detected_at=sig.detected_at,
+            expected_impact_pct=sig.expected_impact_pct,
+            confidence=sig.confidence,
+            signal_strength=sig.signal_strength,
+            raw_data=rd,
+            created_at=sig.created_at,
+            source_logo_url=rd.get("source_logo_url") if isinstance(rd, dict) else None,
+            source_url=rd.get("source_url") if isinstance(rd, dict) else None,
+            source_name_display=rd.get("source_name_display") if isinstance(rd, dict) else None,
+            image_url=rd.get("image_url") if isinstance(rd, dict) else None,
+        )))
+    return out
 
 
 @router.post("", response_model=SignalRead, status_code=201)
@@ -115,6 +177,12 @@ async def ingest_signal(data: SignalCreate, db: AsyncSession = Depends(get_db)):
     db.add(signal)
     await db.flush()
     await db.refresh(signal)
+
+    # Broadcast to WebSocket clients
+    if ws_manager.active_connections > 0:
+        broadcast_data = SignalRead.model_validate(signal).model_dump(mode="json")
+        await ws_manager.broadcast("signals:new", [broadcast_data])
+
     return signal
 
 
@@ -122,11 +190,23 @@ async def ingest_signal(data: SignalCreate, db: AsyncSession = Depends(get_db)):
 async def poll_source(source_type: str, db: AsyncSession = Depends(get_db)):
     """Trigger a manual poll of a signal source and persist results to the database."""
     ingestion_map = {
-        "sports":    SportsIngestion,
-        "festivals": FestivalIngestion,
-        "news":      NewsIngestion,
-        "weather":   WeatherIngestion,
-        "social":    SocialIngestion,
+        "sports":        SportsIngestion,
+        "festivals":     FestivalIngestion,
+        "news":          NewsIngestion,
+        "weather":       WeatherIngestion,
+        "social":        SocialIngestion,
+        "marriages":     MarriageSeasonIngestion,
+        "academic":      AcademicIngestion,
+        "govt_holidays": GovtHolidayIngestion,
+        "pilgrimage":    PilgrimageIngestion,
+        "flight_routes": FlightRoutesIngestion,
+        "films":         FilmsIngestion,
+        "ota_promotions":OTAPromotionIngestion,
+        "hotel_closures":HotelClosureIngestion,
+        "disasters":     DisasterIngestion,
+        "conventions":   ConventionIngestion,
+        "viral_trends":  ViralTrendsIngestion,
+        "govt_policy":   GovtPolicyIngestion,
     }
 
     cls = ingestion_map.get(source_type)
@@ -140,9 +220,12 @@ async def poll_source(source_type: str, db: AsyncSession = Depends(get_db)):
 
         existing = await _get_existing_fingerprints(db, db_source.id)
 
+        ingested_signals: list[Signal] = []
         ingested = 0
         skipped = 0
         cap = settings.MAX_SIGNALS_PER_POLL
+
+        _batch_base = datetime.utcnow()
 
         for sig in new_signals:
             if ingested >= cap:
@@ -165,6 +248,11 @@ async def poll_source(source_type: str, db: AsyncSession = Depends(get_db)):
             except ValueError:
                 cat = SignalCategory.OTHER
 
+            # Stagger timestamps by 1ms per signal so within-batch ordering
+            # is deterministic (Windows clock resolution is ~15ms, causing
+            # identical timestamps for all signals in fast loops).
+            batch_ts = _batch_base + timedelta(milliseconds=ingested)
+
             s = Signal(
                 source_id=db_source.id,
                 category=cat,
@@ -180,13 +268,25 @@ async def poll_source(source_type: str, db: AsyncSession = Depends(get_db)):
                 confidence=sig.confidence,
                 signal_strength=sig.signal_strength,
                 raw_data=sig_dict,
+                detected_at=batch_ts,
+                created_at=batch_ts,
             )
             db.add(s)
             existing.add(fp)
+            ingested_signals.append(s)
             ingested += 1
 
         db_source.last_polled_at = datetime.utcnow()
         await db.flush()
+
+        # Broadcast newly ingested signals to all connected WebSocket clients.
+        # No refresh needed: all Signal fields are populated at Python-level before flush.
+        if ingested_signals and ws_manager.active_connections > 0:
+            broadcast_data = [
+                SignalRead.model_validate(sig).model_dump(mode="json")
+                for sig in ingested_signals
+            ]
+            await ws_manager.broadcast("signals:new", broadcast_data)
 
         logger.info(
             f"poll/{source_type}: ingested={ingested} skipped={skipped} "
@@ -200,6 +300,113 @@ async def poll_source(source_type: str, db: AsyncSession = Depends(get_db)):
         }
     finally:
         await ingestor.close()
+
+
+@router.post("/backfill-images")
+async def backfill_images(
+    force: bool = Query(False, description="Re-generate even for signals that already have an Unsplash fallback image"),
+    db: AsyncSession = Depends(get_db),
+):
+    """Backfill ``image_url`` for all existing signals that have a ``url``
+    but no ``image_url`` in their ``raw_data``.
+
+    Fetches each article/page URL and extracts the ``og:image`` meta tag.
+    Updates the ``raw_data`` JSON in-place with the discovered image URL.
+
+    Pass ``?force=true`` to regenerate images for signals that already have
+    an Unsplash fallback — useful after expanding the image pools.
+    """
+    result = await db.execute(
+        select(Signal).where(Signal.raw_data.isnot(None))
+    )
+    all_signals = result.scalars().all()
+
+    total = len(all_signals)
+    updated = 0
+    skipped_no_url = 0
+    skipped_has_image = 0
+    failed = 0
+
+    # Collect signals that need backfilling
+    to_backfill: list[Signal] = []
+    no_url_fallback: list[Signal] = []
+    for sig in all_signals:
+        rd = sig.raw_data
+        if not isinstance(rd, dict):
+            continue
+
+        curr_img = rd.get("image_url")
+
+        # If force=True and current image is an Unsplash fallback, clear it
+        # so it can be regenerated with a more diverse image from the new pools.
+        if curr_img and force and curr_img.startswith("https://images.unsplash.com"):
+            rd = dict(rd)
+            rd.pop("image_url", None)
+            sig.raw_data = rd
+            curr_img = None  # treat as "no image" going forward
+
+        if curr_img:
+            skipped_has_image += 1
+            continue
+
+        article_url = rd.get("url") or sig.url
+        if not article_url or "://" not in article_url:
+            no_url_fallback.append(sig)
+        else:
+            to_backfill.append(sig)
+
+    # Assign fallback Unsplash images for signals without URLs
+    for sig in no_url_fallback:
+        sig.raw_data = dict(sig.raw_data, image_url=get_fallback_image(
+                sig.category.value, sig.title or "", sig.description or "", sig.city or "",
+            ))
+        updated += 1
+
+    logger.info(
+        f"Backfill: {total} total, {len(to_backfill)} need og:image fetch, "
+        f"{len(no_url_fallback)} assigned fallback images"
+    )
+
+    # Fetch og:image concurrently with a semaphore
+    sem = asyncio.Semaphore(10)
+
+    async def _backfill_one(sig: Signal) -> bool:
+        article_url = sig.raw_data.get("url") or sig.url or ""
+        async with sem:
+            try:
+                og_img = await fetch_og_image(article_url, timeout=5.0)
+                if og_img:
+                    # Reassign entire dict to trigger SQLAlchemy JSON change tracking
+                    sig.raw_data = dict(sig.raw_data, image_url=og_img)  # type: ignore[arg-type]
+                    return True
+            except Exception:
+                pass
+        return False
+
+    # Process in batches of 20 to avoid overwhelming the DB session
+    batch_size = 20
+    for i in range(0, len(to_backfill), batch_size):
+        batch = to_backfill[i:i + batch_size]
+        tasks = [asyncio.ensure_future(_backfill_one(sig)) for sig in batch]
+        results = await asyncio.gather(*tasks)
+        updated += sum(1 for r in results if r)
+        failed += sum(1 for r in results if not r)
+        await db.flush()
+
+    await db.commit()
+
+    logger.info(
+        f"Backfill complete: {updated} updated, {failed} failed, "
+        f"{skipped_has_image} already had image, {skipped_no_url} no URL"
+    )
+
+    return {
+        "total_signals_checked": total,
+        "updated_with_image_url": updated,
+        "failed_to_fetch": failed,
+        "already_had_image_url": skipped_has_image,
+        "no_url_available": skipped_no_url,
+    }
 
 
 @router.get("/summary")

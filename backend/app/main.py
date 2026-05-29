@@ -13,12 +13,18 @@ from sqlalchemy import text
 
 from app.config import settings
 from app.database import engine, async_session_factory
+from app.scheduler import start_scheduler, stop_scheduler
+from app.ws_manager import ws_manager
 
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     """Manage application lifecycle. DB migrations are handled by Alembic."""
+    # Start the background scheduler for automatic signal polling
+    start_scheduler()
     yield
+    # Gracefully shut down the scheduler and DB engine
+    stop_scheduler()
     await engine.dispose()
 
 
@@ -79,10 +85,35 @@ async def health_check():
     }
 
 
-# Import & register routers
-from app.api import forecasts, signals, properties, analytics  # noqa: E402
+# WebSocket endpoint for real-time signals
+from fastapi import WebSocket, WebSocketDisconnect  # noqa: E402
 
+
+@app.websocket("/ws/signals")
+async def signals_websocket(websocket: WebSocket):
+    """WebSocket endpoint — clients connect here to receive real-time signal pushes."""
+    conn_id = await ws_manager.connect(websocket)
+    try:
+        # Keep the connection open; the client can send pings if needed
+        while True:
+            data = await websocket.receive_text()
+            # Clients can send {"type": "ping"} to keep alive
+            if data == '{"type":"ping"}':
+                await websocket.send_text('{"type":"pong"}')
+    except WebSocketDisconnect:
+        pass
+    finally:
+        ws_manager.disconnect(conn_id)
+
+
+# Import & register routers
+from app.api import alerts, bookings, forecasts, signals, properties, analytics  # noqa: E402
+from app.api import intelligence as intelligence_api  # noqa: E402
+
+app.include_router(alerts.router, prefix=settings.API_PREFIX)
+app.include_router(bookings.router, prefix=settings.API_PREFIX)
 app.include_router(forecasts.router, prefix=settings.API_PREFIX)
 app.include_router(signals.router, prefix=settings.API_PREFIX)
 app.include_router(properties.router, prefix=settings.API_PREFIX)
 app.include_router(analytics.router, prefix=settings.API_PREFIX)
+app.include_router(intelligence_api.router, prefix=settings.API_PREFIX)

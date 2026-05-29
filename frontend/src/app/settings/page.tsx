@@ -5,7 +5,6 @@ import {
   Key,
   Bell,
   TrendingUp,
-  Building2,
   Globe,
   Save,
   CheckCircle2,
@@ -17,7 +16,7 @@ import {
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 
-type SettingsSection = "api" | "notifications" | "forecast" | "property";
+type SettingsSection = "api" | "notifications" | "forecast";
 type ServiceStatus = "connected" | "disconnected" | "connecting";
 
 interface ApiService {
@@ -32,7 +31,6 @@ const sections: { id: SettingsSection; label: string; icon: React.ElementType }[
   { id: "api", label: "API Configuration", icon: Key },
   { id: "notifications", label: "Notifications", icon: Bell },
   { id: "forecast", label: "Forecast Defaults", icon: TrendingUp },
-  { id: "property", label: "Property Settings", icon: Building2 },
 ];
 
 export default function SettingsPage() {
@@ -144,7 +142,7 @@ export default function SettingsPage() {
   );
 
   return (
-    <div className="flex gap-6 h-full">
+    <div className="flex gap-6 h-full animate-fade-in">
       {/* Sidebar navigation */}
       <nav className="w-56 shrink-0 space-y-1">
         {sections.map(({ id, label, icon: Icon }) => (
@@ -243,9 +241,11 @@ export default function SettingsPage() {
                     </div>
 
                     {isDisconnected && (
-                      <div className="flex items-center gap-2">
+                      <form onSubmit={(e) => e.preventDefault()} className="flex items-center gap-2">
                         <div className="relative flex-1">
                           <input
+                            id={`api-key-${service.id}`}
+                            name={`api-key-${service.id}`}
                             type={showKeys[service.id] ? "text" : "password"}
                             placeholder={`Enter ${service.name} API key...`}
                             value={service.keyValue}
@@ -275,13 +275,15 @@ export default function SettingsPage() {
                             <><Link2 className="h-3.5 w-3.5" /> Connect</>
                           )}
                         </button>
-                      </div>
+                      </form>
                     )}
 
                     {isConnected && (
-                      <div className="flex items-center gap-2">
+                      <form onSubmit={(e) => e.preventDefault()} className="flex items-center gap-2">
                         <div className="relative flex-1">
                           <input
+                            id={`api-key-${service.id}-masked`}
+                            name={`api-key-${service.id}`}
                             type="password"
                             value="••••••••••••••••"
                             disabled
@@ -298,7 +300,7 @@ export default function SettingsPage() {
                           <Unlink className="h-3.5 w-3.5" />
                           Disconnect
                         </button>
-                      </div>
+                      </form>
                     )}
                   </div>
                   );
@@ -317,9 +319,7 @@ export default function SettingsPage() {
                 <div className="rounded-lg bg-gray-50 p-3">
                   <p className="text-xs text-gray-500">API Base URL</p>
                   <p className="text-sm font-medium text-gray-900 mt-0.5">
-                    {typeof window !== "undefined"
-                      ? `${window.location.protocol}//${window.location.host}/api`
-                      : "/api"}
+                    {currentTime ? `${window.location.protocol}//${window.location.host}/api` : "/api"}
                   </p>
                 </div>
                 <div className="rounded-lg bg-gray-50 p-3">
@@ -364,17 +364,17 @@ export default function SettingsPage() {
                   <p className="text-xs text-gray-500 mt-0.5">
                     Immediate notifications for &ge;80% confidence demand surges
                   </p>
-                </div>
-                <input
-                  type="checkbox"
-                  checked={notifSettings.highConfidenceAlerts}
-                  onChange={(e) =>
-                    setNotifSettings((s) => ({
-                      ...s,
-                      highConfidenceAlerts: e.target.checked,
-                    }))
-                  }
-                  className="h-5 w-5 rounded border-gray-300 text-brand-600 focus:ring-brand-500"
+                </div>                  <input
+                    id="notif-high"
+                    type="checkbox"
+                    checked={notifSettings.highConfidenceAlerts}
+                    onChange={(e) =>
+                      setNotifSettings((s) => ({
+                        ...s,
+                        highConfidenceAlerts: e.target.checked,
+                      }))
+                    }
+                    className="h-5 w-5 rounded border-gray-300 text-brand-600 focus:ring-brand-500"
                 />
               </label>
 
@@ -386,17 +386,17 @@ export default function SettingsPage() {
                   <p className="text-xs text-gray-500 mt-0.5">
                     Notifications for 50-79% confidence demand surges
                   </p>
-                </div>
-                <input
-                  type="checkbox"
-                  checked={notifSettings.mediumConfidenceAlerts}
-                  onChange={(e) =>
-                    setNotifSettings((s) => ({
-                      ...s,
-                      mediumConfidenceAlerts: e.target.checked,
-                    }))
-                  }
-                  className="h-5 w-5 rounded border-gray-300 text-brand-600 focus:ring-brand-500"
+                </div>                  <input
+                    id="notif-medium"
+                    type="checkbox"
+                    checked={notifSettings.mediumConfidenceAlerts}
+                    onChange={(e) =>
+                      setNotifSettings((s) => ({
+                        ...s,
+                        mediumConfidenceAlerts: e.target.checked,
+                      }))
+                    }
+                    className="h-5 w-5 rounded border-gray-300 text-brand-600 focus:ring-brand-500"
                 />
               </label>
 
@@ -408,17 +408,17 @@ export default function SettingsPage() {
                   <p className="text-xs text-gray-500 mt-0.5">
                     End-of-day summary of all active forecasts and alerts
                   </p>
-                </div>
-                <input
-                  type="checkbox"
-                  checked={notifSettings.dailyDigest}
-                  onChange={(e) =>
-                    setNotifSettings((s) => ({
-                      ...s,
-                      dailyDigest: e.target.checked,
-                    }))
-                  }
-                  className="h-5 w-5 rounded border-gray-300 text-brand-600 focus:ring-brand-500"
+                </div>                  <input
+                    id="notif-digest"
+                    type="checkbox"
+                    checked={notifSettings.dailyDigest}
+                    onChange={(e) =>
+                      setNotifSettings((s) => ({
+                        ...s,
+                        dailyDigest: e.target.checked,
+                      }))
+                    }
+                    className="h-5 w-5 rounded border-gray-300 text-brand-600 focus:ring-brand-500"
                 />
               </label>
 
@@ -430,17 +430,17 @@ export default function SettingsPage() {
                   <p className="text-xs text-gray-500 mt-0.5">
                     Receive critical alerts via email
                   </p>
-                </div>
-                <input
-                  type="checkbox"
-                  checked={notifSettings.emailAlerts}
-                  onChange={(e) =>
-                    setNotifSettings((s) => ({
-                      ...s,
-                      emailAlerts: e.target.checked,
-                    }))
-                  }
-                  className="h-5 w-5 rounded border-gray-300 text-brand-600 focus:ring-brand-500"
+                </div>                  <input
+                    id="notif-email"
+                    type="checkbox"
+                    checked={notifSettings.emailAlerts}
+                    onChange={(e) =>
+                      setNotifSettings((s) => ({
+                        ...s,
+                        emailAlerts: e.target.checked,
+                      }))
+                    }
+                    className="h-5 w-5 rounded border-gray-300 text-brand-600 focus:ring-brand-500"
                 />
               </label>
             </div>
@@ -463,6 +463,8 @@ export default function SettingsPage() {
                   Default Forecast Horizon
                 </label>
                 <select
+                  id="settings-default-horizon"
+                  name="settings-default-horizon"
                   value={forecastSettings.defaultHorizon}
                   onChange={(e) =>
                     setForecastSettings((s) => ({
@@ -485,6 +487,8 @@ export default function SettingsPage() {
                   Minimum Confidence Threshold
                 </label>
                 <select
+                  id="settings-confidence-threshold"
+                  name="settings-confidence-threshold"
                   value={forecastSettings.confidenceThreshold}
                   onChange={(e) =>
                     setForecastSettings((s) => ({
@@ -508,17 +512,17 @@ export default function SettingsPage() {
                   <p className="text-xs text-gray-500 mt-0.5">
                     Automatically fetch news, weather, and social signals on a schedule
                   </p>
-                </div>
-                <input
-                  type="checkbox"
-                  checked={forecastSettings.autoPoll}
-                  onChange={(e) =>
-                    setForecastSettings((s) => ({
-                      ...s,
-                      autoPoll: e.target.checked,
-                    }))
-                  }
-                  className="h-5 w-5 rounded border-gray-300 text-brand-600 focus:ring-brand-500"
+                </div>                  <input
+                    id="settings-autopoll"
+                    type="checkbox"
+                    checked={forecastSettings.autoPoll}
+                    onChange={(e) =>
+                      setForecastSettings((s) => ({
+                        ...s,
+                        autoPoll: e.target.checked,
+                      }))
+                    }
+                    className="h-5 w-5 rounded border-gray-300 text-brand-600 focus:ring-brand-500"
                 />
               </label>
 
@@ -528,6 +532,8 @@ export default function SettingsPage() {
                     Poll Interval (minutes)
                   </label>
                   <select
+                    id="settings-poll-interval"
+                    name="settings-poll-interval"
                     value={forecastSettings.pollInterval}
                     onChange={(e) =>
                       setForecastSettings((s) => ({
@@ -549,57 +555,7 @@ export default function SettingsPage() {
           </div>
         )}
 
-        {/* Property Settings */}
-        {activeSection === "property" && (
-          <div className="card p-6">
-            <h3 className="text-lg font-semibold text-gray-900 mb-1">
-              Property Settings
-            </h3>
-            <p className="text-sm text-gray-500 mb-6">
-              Manage default property configurations
-            </p>
 
-            <div className="space-y-6">
-              <div>
-                <label className="block text-sm font-medium text-gray-900 mb-2">
-                  Default Property View
-                </label>
-                <select
-                  className="w-full rounded-lg border border-gray-200 px-3 py-2 text-sm text-gray-700 bg-white focus:border-brand-500 focus:outline-none focus:ring-1 focus:ring-brand-500"
-                >
-                  <option value="all">All Properties</option>
-                  <option value="individual">Individual Property View</option>
-                </select>
-              </div>
-
-              <div>
-                <label className="block text-sm font-medium text-gray-900 mb-2">
-                  Measurement Units
-                </label>
-                <select
-                  className="w-full rounded-lg border border-gray-200 px-3 py-2 text-sm text-gray-700 bg-white focus:border-brand-500 focus:outline-none focus:ring-1 focus:ring-brand-500"
-                >
-                  <option value="metric">Metric</option>
-                  <option value="imperial">Imperial</option>
-                </select>
-              </div>
-
-              <div className="rounded-lg bg-brand-50 p-4">
-                <p className="text-sm text-brand-800">
-                  <strong>Note:</strong> Property-specific settings can be
-                  configured per property from the{" "}
-                  <a
-                    href="/properties"
-                    className="underline font-medium hover:text-brand-900"
-                  >
-                    Properties page
-                  </a>
-                  .
-                </p>
-              </div>
-            </div>
-          </div>
-        )}
       </div>
     </div>
   );

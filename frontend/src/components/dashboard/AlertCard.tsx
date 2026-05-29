@@ -60,7 +60,7 @@ export function AlertCard({ alert, onAcknowledge }: AlertCardProps) {
   const cfg = confidenceConfig[alert.confidence_level] ?? confidenceConfig.low;
 
   return (
-    <div className={cn("card border-l-4 transition-all duration-200 animate-slide-up hover:shadow-card-md", cfg.border)}>
+    <div className={cn("card border-l-4 transition-all duration-200 animate-slide-up-sm hover:shadow-md hover:-translate-y-0.5", cfg.border)}>
       {/* Header */}
       <div className="flex items-start justify-between p-4 gap-3">
         <div className="flex items-start gap-3 min-w-0">
@@ -109,10 +109,13 @@ export function AlertCard({ alert, onAcknowledge }: AlertCardProps) {
               <CheckCircle2 className="h-4 w-4" />
             </button>
           )}
-          <button
-            onClick={() => setExpanded(!expanded)}
-            className="rounded-lg p-1.5 text-gray-400 hover:bg-gray-100 transition-colors"
-          >
+            <button
+              onClick={() => setExpanded(!expanded)}
+              className={cn(
+                "rounded-lg p-1.5 transition-all duration-200",
+                expanded ? "text-brand-600 bg-brand-50" : "text-gray-400 hover:bg-gray-100"
+              )}
+            >
             {expanded ? <ChevronUp className="h-4 w-4" /> : <ChevronDown className="h-4 w-4" />}
           </button>
         </div>
@@ -120,7 +123,7 @@ export function AlertCard({ alert, onAcknowledge }: AlertCardProps) {
 
       {/* Expanded */}
       {expanded && (
-        <div className="border-t border-gray-100 px-4 py-4 space-y-4 animate-fade-in">
+        <div className="border-t border-gray-100 px-4 py-4 space-y-4 animate-slide-up-sm">
           {/* Timing strip */}
           <div className="flex items-center gap-1 rounded-xl bg-gray-50 p-3">
             <CalendarRange className="h-4 w-4 text-gray-400 flex-shrink-0 mr-1" />

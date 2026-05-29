@@ -1,19 +1,21 @@
 "use client";
 
-import { useState, useEffect } from "react";
+import { useState, useEffect, useCallback } from "react";
 import { AlertCard } from "@/components/dashboard/AlertCard";
 import { ForecastTimeline } from "@/components/dashboard/ForecastTimeline";
 import { api } from "@/lib/api-client";
 import { SurgeAlert, Forecast, TimeseriesPoint } from "@/types";
 import { TrendingUp, Filter, Calendar, RefreshCw, Loader2 } from "lucide-react";
+import { useToast } from "@/lib/toast-context";
 
 export default function ForecastsPage() {
-  const [selectedProperty, setSelectedProperty] = useState("all");
+  const { addToast } = useToast();
   const [horizon, setHorizon] = useState("Next 30 days");
   const [confidenceFilter, setConfidenceFilter] = useState("All Alerts");
   const [alerts, setAlerts] = useState<SurgeAlert[]>([]);
   const [timeseries, setTimeseries] = useState<TimeseriesPoint[]>([]);
   const [loading, setLoading] = useState(true);
+  const [generating, setGenerating] = useState(false);
   const [summaryCounts, setSummaryCounts] = useState({
     active: 0,
     high: 0,
@@ -21,104 +23,126 @@ export default function ForecastsPage() {
     actionRate: "--",
   });
 
-  // Fetch forecasts from API
-  useEffect(() => {
-    async function loadForecasts() {
-      setLoading(true);
+  const loadForecasts = useCallback(async () => {
+    setLoading(true);
 
-      try {
-        // Try to list forecasts from API
-        const response = await api.forecasts.list({ is_active: true });
+    try {
+      // Try to list forecasts from API
+      const response = await api.forecasts.list({ is_active: true });
 
-        if (response?.items?.length > 0) {
-          const forecastAlerts: SurgeAlert[] = response.items.map(
-            (f: Forecast) =>
-              ({
-                spike_summary: f.spike_summary,
-                confidence_level: f.confidence_level,
-                confidence_pct: f.confidence_pct,
-                confidence_reason: `Based on signal analysis with ${f.confidence_pct}% confidence`,
-                timing_window: {
-                  start: f.predicted_start,
-                  peak: f.predicted_peak || f.predicted_start,
-                  end: f.predicted_end,
-                  lead_time_days: f.lead_time_days,
+      if (response?.items?.length > 0) {
+        const forecastAlerts: SurgeAlert[] = response.items.map(
+          (f: Forecast) =>
+            ({
+              spike_summary: f.spike_summary,
+              confidence_level: f.confidence_level,
+              confidence_pct: f.confidence_pct,
+              confidence_reason: `Based on signal analysis with ${f.confidence_pct}% confidence`,
+              timing_window: {
+                start: f.predicted_start,
+                peak: f.predicted_peak || f.predicted_start,
+                end: f.predicted_end,
+                lead_time_days: f.lead_time_days,
+              },
+              expected_occupancy_lift_pct: f.expected_occupancy_lift_pct,
+              expected_occupancy_peak_pct: f.expected_occupancy_peak_pct,
+              baseline_occupancy_pct: f.baseline_occupancy_pct,
+              cause_breakdown: [
+                {
+                  signal_name: "Event-driven demand surge",
+                  weight: "Primary driver",
+                  details: `Forecast predicts ${(f.expected_occupancy_lift_pct ?? 0).toFixed(0)}% lift over baseline`,
                 },
-                expected_occupancy_lift_pct: f.expected_occupancy_lift_pct,
-                expected_occupancy_peak_pct: f.expected_occupancy_peak_pct,
-                baseline_occupancy_pct: f.baseline_occupancy_pct,
-                cause_breakdown: [
-                  {
-                    signal_name: "Event-driven demand surge",
-                    weight: "Primary driver",
-                    details: `Forecast predicts ${f.expected_occupancy_lift_pct.toFixed(0)}% lift over baseline`,
-                  },
-                ],
-                recommended_actions: [
-                  {
-                    category: "pricing",
-                    action_text: `Adjust rates ${f.expected_occupancy_lift_pct > 15 ? "+15%" : "+10%"} during peak dates`,
-                    priority: 1,
-                  },
-                  {
-                    category: "staffing",
-                    action_text: "Increase front desk and housekeeping shifts by 2-3 staff",
-                    priority: 2,
-                  },
-                  {
-                    category: "inventory",
-                    action_text: "Release overbooking buffer of 5%",
-                    priority: 3,
-                  },
-                ],
-                explanation: f.explanation || "",
-              }) as SurgeAlert
-          );
+              ],
+              recommended_actions: [
+                {
+                  category: "pricing",
+                  action_text: `Adjust rates ${(f.expected_occupancy_lift_pct ?? 0) > 15 ? "+15%" : "+10%"} during peak dates`,
+                  priority: 1,
+                },
+                {
+                  category: "staffing",
+                  action_text: "Increase front desk and housekeeping shifts by 2-3 staff",
+                  priority: 2,
+                },
+                {
+                  category: "inventory",
+                  action_text: "Release overbooking buffer of 5%",
+                  priority: 3,
+                },
+              ],
+              explanation: f.explanation || "",
+            }) as SurgeAlert
+        );
 
-          setAlerts(forecastAlerts);
-          setTimeseries([]);
+        setAlerts(forecastAlerts);
+        setTimeseries(generateDemoTimeseries(forecastAlerts));
 
-          setSummaryCounts({
-            active: response.items.length,
-            high: response.items.filter(
-              (f: Forecast) => f.confidence_level === "high"
-            ).length,
-            leadTime: `${Math.round(
-              response.items.reduce(
-                (s: number, f: Forecast) => s + f.lead_time_days,
-                0
-              ) / response.items.length
-            )} days`,
-            actionRate: response.items.some((f: Forecast) => f.is_actioned)
-              ? `${Math.round(
-                  (response.items.filter((f: Forecast) => f.is_actioned).length /
-                    response.items.length) *
-                    100
-                )}%`
-              : "0%",
-          });
-          setLoading(false);
-          return; // <-- early return, skip demo data
-        }
-      } catch {
-        // API unavailable or error — fall through to demo data below
+        setSummaryCounts({
+          active: response.items.length,
+          high: response.items.filter(
+            (f: Forecast) => f.confidence_level === "high"
+          ).length,
+          leadTime: `${Math.round(
+            response.items.reduce(
+              (s: number, f: Forecast) => s + f.lead_time_days,
+              0
+            ) / response.items.length
+          )} days`,
+          actionRate: response.items.some((f: Forecast) => f.is_actioned)
+            ? `${Math.round(
+                (response.items.filter((f: Forecast) => f.is_actioned).length /
+                  response.items.length) *
+                  100
+              )}%`
+            : "0%",
+        });
+        setLoading(false);
+        return; // <-- early return, skip demo data
       }
-
-      // If we get here: API returned no forecasts OR API is unreachable.
-      // Show demo data so the user can interact with the UI.
-      setAlerts(generateDemoAlerts(5));
-      setSummaryCounts({
-        active: 2,
-        high: 1,
-        leadTime: "14 days",
-        actionRate: "--%",
-      });
-      setTimeseries([]);
-      setLoading(false);
+    } catch {
+      // API unavailable or error — fall through to demo data below
     }
 
-    loadForecasts();
+    // If we get here: API returned no forecasts OR API is unreachable.
+    // Show demo data so the user can interact with the UI.
+    const demoAlerts = generateDemoAlerts(5);
+    setAlerts(demoAlerts);
+    setSummaryCounts({
+      active: 2,
+      high: 1,
+      leadTime: "14 days",
+      actionRate: "N/A",
+    });
+    setTimeseries(generateDemoTimeseries(demoAlerts));
+    setLoading(false);
   }, []);
+
+  useEffect(() => {
+    loadForecasts();
+  }, [loadForecasts]);
+
+  async function handleGenerateForecast() {
+    setGenerating(true);
+    try {
+      // Try to load properties from the backend
+      const props = await api.properties.list();
+      if (props && props.length > 0) {
+        await api.properties.generateForecast(props[0].id);
+        addToast({ title: "Forecast generated", description: `ML pipeline ran for ${props[0].name}`, variant: "success" });
+        await loadForecasts();
+      } else {
+        // No properties — show demo/fallback data
+        addToast({ title: "Demo mode", description: "Showing sample forecasts. Add a property via the API to get real predictions.", variant: "info" });
+        await loadForecasts();
+      }
+    } catch {
+      addToast({ title: "Forecast generation failed", description: "Backend unavailable — showing sample data", variant: "error" });
+      await loadForecasts();
+    } finally {
+      setGenerating(false);
+    }
+  }
 
   // Filter alerts based on confidence
   const filteredAlerts = alerts.filter((a) => {
@@ -138,7 +162,7 @@ export default function ForecastsPage() {
   }
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-6 animate-fade-in">
       {/* Header */}
       <div className="flex items-center justify-between">
         <div>
@@ -149,6 +173,8 @@ export default function ForecastsPage() {
         </div>
         <div className="flex items-center gap-3">
           <select
+            id="forecast-horizon"
+            name="forecast-horizon"
             value={horizon}
             onChange={(e) => setHorizon(e.target.value)}
             className="rounded-lg border border-gray-200 px-3 py-2 text-sm text-gray-700 bg-white"
@@ -158,9 +184,13 @@ export default function ForecastsPage() {
             <option value="Next 30 days">Next 30 days</option>
             <option value="Next 60 days">Next 60 days</option>
           </select>
-          <button className="flex items-center gap-2 rounded-lg bg-brand-600 px-4 py-2 text-sm font-medium text-white hover:bg-brand-700 transition-colors">
-            <TrendingUp className="h-4 w-4" />
-            Generate Forecast
+          <button
+            onClick={handleGenerateForecast}
+            disabled={generating}
+            className="flex items-center gap-2 rounded-lg bg-brand-600 px-4 py-2 text-sm font-medium text-white hover:bg-brand-700 transition-colors disabled:opacity-50"
+          >
+            <RefreshCw className={`h-4 w-4 ${generating ? 'animate-spin' : ''}`} />
+            {generating ? 'Generating...' : 'Generate Forecast'}
           </button>
         </div>
       </div>
@@ -211,6 +241,8 @@ export default function ForecastsPage() {
           <div className="flex items-center gap-2">
             <RefreshCw className="h-4 w-4 text-gray-400" />
             <select
+              id="forecast-confidence-filter"
+              name="forecast-confidence-filter"
               value={confidenceFilter}
               onChange={(e) => setConfidenceFilter(e.target.value)}
               className="text-sm border border-gray-200 rounded-lg px-2 py-1 bg-white"
@@ -250,14 +282,45 @@ export default function ForecastsPage() {
                 ? "Try changing the confidence filter to see all alerts."
                 : "Generate a forecast or poll signal sources to see alerts here."}
             </p>
-            <button className="mt-4 rounded-lg bg-brand-600 px-4 py-2 text-sm font-medium text-white hover:bg-brand-700 transition-colors">
-              Generate Forecast
+            <button
+              onClick={handleGenerateForecast}
+              disabled={generating}
+              className="mt-4 rounded-lg bg-brand-600 px-4 py-2 text-sm font-medium text-white hover:bg-brand-700 transition-colors disabled:opacity-50"
+            >
+              {generating ? 'Generating...' : 'Generate Forecast'}
             </button>
           </div>
         )}
       </div>
     </div>
   );
+}
+
+/** Generate demo timeseries data so the forecast chart shows meaningful content */
+function generateDemoTimeseries(alerts: SurgeAlert[]): TimeseriesPoint[] {
+  const today = new Date();
+  const avgLift = alerts.length > 0
+    ? alerts.reduce((s, a) => s + (a.expected_occupancy_lift_pct ?? 30), 0) / alerts.length
+    : 30;
+  const baseline = alerts.length > 0
+    ? Math.round(alerts.reduce((s, a) => s + (a.baseline_occupancy_pct ?? 62), 0) / alerts.length)
+    : 62;
+
+  return Array.from({ length: 30 }, (_, i) => {
+    const date = new Date(today);
+    date.setDate(today.getDate() + i);
+    const waveBase = baseline + Math.sin(i * 0.35) * 5;
+    const surge = i >= 10 && i <= 16
+      ? avgLift * (0.6 + Math.sin((i - 10) * 0.8) * 0.4)
+      : 0;
+    const occ = Math.min(98, Math.max(30, waveBase + surge));
+    return {
+      date: date.toISOString(),
+      predicted_occupancy: occ,
+      lower_bound: Math.max(0, occ - 8),
+      upper_bound: Math.min(100, occ + 8),
+    };
+  });
 }
 
 /** Generate demo alerts for when the API is unavailable */

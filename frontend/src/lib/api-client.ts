@@ -91,6 +91,63 @@ export const api = {
       request<{ signal_id: string; plan: string }>(`/signals/${id}/action-plan`, { method: "POST" }),
   },
 
+  // Bookings
+  bookings: {
+    insights: (params?: { days_ahead?: number }) => {
+      const searchParams = new URLSearchParams();
+      if (params?.days_ahead)
+        searchParams.set("days_ahead", String(params.days_ahead));
+      const qs = searchParams.toString();
+      return request<any>(`/bookings/insights${qs ? `?${qs}` : ""}`);
+    },
+  },
+
+  // Alerts
+  alerts: {
+    list: (params?: { severity?: string; city?: string; category?: string; page?: number; page_size?: number }) => {
+      const searchParams = new URLSearchParams();
+      if (params?.severity) searchParams.set("severity", params.severity);
+      if (params?.city) searchParams.set("city", params.city);
+      if (params?.category) searchParams.set("category", params.category);
+      if (params?.page) searchParams.set("page", String(params.page));
+      if (params?.page_size) searchParams.set("page_size", String(params.page_size));
+      const qs = searchParams.toString();
+      return request<any>(`/alerts${qs ? `?${qs}` : ""}`);
+    },
+    stats: () => request<any>("/alerts/stats"),
+    generate: () => request<any>("/alerts/generate", { method: "POST" }),
+    acknowledge: (alertId: string) =>
+      request<any>(`/alerts/${alertId}/acknowledge`, { method: "POST" }),
+  },
+
+  // Intelligence
+  intelligence: {
+    heatmap: (params?: { days_ahead?: number; min_signals?: number }) => {
+      const searchParams = new URLSearchParams();
+      if (params?.days_ahead)
+        searchParams.set("days_ahead", String(params.days_ahead));
+      if (params?.min_signals !== undefined)
+        searchParams.set("min_signals", String(params.min_signals));
+      const qs = searchParams.toString();
+      return request<any>(`/intelligence/heatmap${qs ? `?${qs}` : ""}`);
+    },
+    cityDetail: (city: string, params?: { days_ahead?: number }) => {
+      const searchParams = new URLSearchParams();
+      if (params?.days_ahead)
+        searchParams.set("days_ahead", String(params.days_ahead));
+      const qs = searchParams.toString();
+      return request<any>(`/intelligence/city/${encodeURIComponent(city)}${qs ? `?${qs}` : ""}`);
+    },
+    trends: (params?: { city?: string; days_back?: number }) => {
+      const searchParams = new URLSearchParams();
+      if (params?.city) searchParams.set("city", params.city);
+      if (params?.days_back)
+        searchParams.set("days_back", String(params.days_back));
+      const qs = searchParams.toString();
+      return request<any>(`/intelligence/trends${qs ? `?${qs}` : ""}`);
+    },
+  },
+
   // Analytics
   analytics: {
     overview: () => request<any>("/analytics/overview"),

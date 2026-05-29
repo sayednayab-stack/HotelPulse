@@ -103,7 +103,7 @@ class PredictionPipeline:
         # 5. Generate actions and explanations for each surge
         results = []
         for alert in surge_alerts:
-            actions = self._generate_actions(alert)
+            actions = self._generate_actions(alert, city)
             explanation = await explainer.explain_forecast(
                 spike_summary=alert.spike_summary,
                 confidence_pct=alert.confidence_pct,
@@ -162,12 +162,11 @@ class PredictionPipeline:
             "generated_at": datetime.utcnow().isoformat(),
         }
 
-    def _generate_actions(self, alert: SurgeAlert) -> list[dict]:
+    def _generate_actions(self, alert: SurgeAlert, city: str) -> list[dict]:
         """Generate recommended operational actions for a surge alert."""
         lift = alert.expected_occupancy_lift_pct
         peak = alert.expected_occupancy_peak_pct
         lead_time = alert.lead_time_days
-        city = alert.city
 
         actions = [
             {
