@@ -47,7 +47,10 @@ docker-data/
 *.log
 logs/
 
-# ML Models
+# ML Models — trained artefacts
 *.pkl
 *.joblib
 models/
+
+# Exception: ML model source code must be tracked
+!backend/app/ml/models/

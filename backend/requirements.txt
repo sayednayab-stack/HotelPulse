@@ -32,6 +32,14 @@ celery>=5.4.0
 redis>=5.2.0
 apscheduler>=3.11.0
 
+# External integrations
+kagglehub>=0.3.0
+pytrends>=4.9.0
+playwright>=1.50.0
+
+# ML — LSTM (optional, for time series forecasting)
+tensorflow>=2.18.0
+
 # Utilities
 python-dotenv>=1.0.0
 pendulum>=3.0.0

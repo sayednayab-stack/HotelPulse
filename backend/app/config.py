@@ -46,6 +46,9 @@ class Settings(BaseSettings):
     DATAGOV_API_KEY: Optional[str] = None
     DRIKPANCHANG_API_KEY: Optional[str] = None
 
+    # External APIs — Uber
+    UBER_SERVER_TOKEN: Optional[str] = None
+
     # Legacy (kept for backwards compat, replaced by Open-Meteo)
     OPENWEATHERMAP_KEY: Optional[str] = None
     TWITTER_BEARER_TOKEN: Optional[str] = None
@@ -55,6 +58,7 @@ class Settings(BaseSettings):
     MIN_CONFIDENCE_THRESHOLD: float = 0.6
     BASELINE_OCCUPANCY_PCT: float = 65.0
     SURGE_THRESHOLD_PCT: float = 15.0
+    LSTM_ENABLED: bool = False
 
     # Signal ingestion
     MAX_SIGNALS_PER_POLL: int = 500         # hard cap on signals inserted per poll run

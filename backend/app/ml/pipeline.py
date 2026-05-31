@@ -18,15 +18,22 @@ from app.config import settings
 from app.ml.feature_store import FeatureStore, feature_store
 from app.ml.models.demand_forecaster import DemandForecaster
 from app.ml.models.surge_detector import SurgeDetector, SurgeAlert
+from app.ml.models.lstm_forecaster import LSTMForecaster
 from app.ml.explainer import explainer
 
 
 class PredictionPipeline:
-    """End-to-end prediction pipeline for HotelPulse."""
+    """End-to-end prediction pipeline for HotelPulse.
+
+    Uses XGBoost (DemandForecaster) as the primary model, with an
+    optional LSTM deep learning model for time series forecasting.
+    The LSTM is used when ``LSTM_ENABLED=true`` and TensorFlow is available.
+    """
 
     def __init__(self):
         self.feature_store = feature_store
         self.forecaster = DemandForecaster()
+        self.lstm_forecaster = LSTMForecaster() if settings.LSTM_ENABLED else None
         self.surge_detector = SurgeDetector(
             surge_threshold_pct=settings.SURGE_THRESHOLD_PCT
         )
@@ -88,8 +95,48 @@ class PredictionPipeline:
                         target.iloc[-min_len:],
                     )
 
-        # 3. Generate predictions
-        forecast_df = self.forecaster.predict(combined_features, horizon)
+                # Train LSTM model if enabled
+                if self.lstm_forecaster is not None:
+                    lstm_df = occ_features[[target_col]].copy()
+                    # Add trend_score from signal features
+                    if not sig_features.empty:
+                        lstm_df["trend_score"] = sig_features.get(
+                            "aggregated_signal_strength", 0
+                        ).reindex(lstm_df.index, fill_value=0)
+                        lstm_df["event_flag"] = sig_features.get(
+                            "signal_count", 0
+                        ).reindex(lstm_df.index, fill_value=0).clip(0, 1).astype(float)
+                    else:
+                        lstm_df["trend_score"] = 0
+                        lstm_df["event_flag"] = 0
+                    # Add calendar features (ensure datetime index)
+                    if not isinstance(lstm_df.index, pd.DatetimeIndex):
+                        lstm_df.index = pd.to_datetime(lstm_df.index)
+                    lstm_df["dow"] = lstm_df.index.dayofweek
+                    lstm_df["month"] = lstm_df.index.month
+                    self.lstm_forecaster.train(lstm_df)
+
+        # 3. Generate predictions (prefer LSTM for time series when enabled)
+        if self.lstm_forecaster is not None and self.lstm_forecaster.load():
+            # Build LSTM-specific features: 30-day window of [occupancy, trend_score, event_flag]
+            lstm_features = combined_features.copy()
+            # Add trend score column if signals data is available
+            if not sig_features.empty and "trend_score" not in lstm_features.columns:
+                lstm_features["trend_score"] = sig_features.get(
+                    "aggregated_signal_strength", 0
+                ).reindex(lstm_features.index, fill_value=0)
+            if "event_flag" not in lstm_features.columns:
+                lstm_features["event_flag"] = sig_features.get(
+                    "signal_count", 0
+                ).reindex(lstm_features.index, fill_value=0).clip(0, 1).astype(float)
+            # Add day-of-week and month features
+            lstm_features["dow"] = lstm_features.index.dayofweek
+            lstm_features["month"] = lstm_features.index.month
+
+            forecast_df = self.lstm_forecaster.predict(lstm_features, horizon)
+            logger.info("LSTM forecast generated")
+        else:
+            forecast_df = self.forecaster.predict(combined_features, horizon)
 
         # 4. Detect surges
         surge_alerts = self.surge_detector.detect_surges(

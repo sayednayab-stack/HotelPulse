@@ -29,6 +29,9 @@ from app.ingestion.disasters import DisasterIngestion
 from app.ingestion.conventions import ConventionIngestion
 from app.ingestion.viral_trends import ViralTrendsIngestion
 from app.ingestion.govt_policy import GovtPolicyIngestion
+from app.ingestion.trends import TrendsIngestion
+from app.ingestion.mmt import MMTPricingIngestion
+from app.ingestion.uber import UberIngestion
 from app.ingestion.base import fetch_og_image, get_fallback_image
 from app.database import get_db
 from app.ws_manager import ws_manager
@@ -53,6 +56,9 @@ _POLL_SOURCE_DEFAULTS: dict[str, tuple[str, SignalCategory]] = {
     "conventions":   ("default_conventions",   SignalCategory.CORPORATE),
     "viral_trends":  ("default_viral_trends",  SignalCategory.MEDIA),
     "govt_policy":   ("default_govt_policy",   SignalCategory.GOVERNMENT),
+    "trends":        ("default_trends",        SignalCategory.SOCIAL_MEDIA),
+    "mmt_pricing":   ("default_mmt",           SignalCategory.COMPETITOR),
+    "uber_surge":    ("default_uber",          SignalCategory.TOURISM),
 }
 
 
@@ -207,6 +213,9 @@ async def poll_source(source_type: str, db: AsyncSession = Depends(get_db)):
         "conventions":   ConventionIngestion,
         "viral_trends":  ViralTrendsIngestion,
         "govt_policy":   GovtPolicyIngestion,
+        "trends":        TrendsIngestion,
+        "mmt_pricing":   MMTPricingIngestion,
+        "uber_surge":    UberIngestion,
     }
 
     cls = ingestion_map.get(source_type)

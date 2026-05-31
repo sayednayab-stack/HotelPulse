@@ -39,6 +39,9 @@ from app.ingestion.disasters import DisasterIngestion
 from app.ingestion.conventions import ConventionIngestion
 from app.ingestion.viral_trends import ViralTrendsIngestion
 from app.ingestion.govt_policy import GovtPolicyIngestion
+from app.ingestion.trends import TrendsIngestion
+from app.ingestion.mmt import MMTPricingIngestion
+from app.ingestion.uber import UberIngestion
 from app.models.signal import Signal, SignalCategory, SignalSource
 from app.models.alert import Alert
 from app.schemas.signal import SignalRead
@@ -64,8 +67,10 @@ _SOURCE_REGISTRY: dict[str, type] = {
     "hotel_closures": HotelClosureIngestion,
     "disasters": DisasterIngestion,
     "conventions": ConventionIngestion,
-    "viral_trends": ViralTrendsIngestion,
-    "govt_policy": GovtPolicyIngestion,
+    "viral_trends": ViralTrendsIngestion,    "govt_policy":   GovtPolicyIngestion,
+    "trends":        TrendsIngestion,
+    "mmt_pricing":   MMTPricingIngestion,
+    "uber_surge":    UberIngestion,
 }
 
 _POLL_SOURCE_DEFAULTS: dict[str, tuple[str, SignalCategory]] = {
@@ -86,6 +91,9 @@ _POLL_SOURCE_DEFAULTS: dict[str, tuple[str, SignalCategory]] = {
     "conventions":   ("default_conventions",   SignalCategory.CORPORATE),
     "viral_trends":  ("default_viral_trends",  SignalCategory.MEDIA),
     "govt_policy":   ("default_govt_policy",   SignalCategory.GOVERNMENT),
+    "trends":        ("default_trends",        SignalCategory.SOCIAL_MEDIA),
+    "mmt_pricing":   ("default_mmt",           SignalCategory.COMPETITOR),
+    "uber_surge":    ("default_uber",          SignalCategory.TOURISM),
 }
 
 
